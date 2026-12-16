@@ -307,8 +307,21 @@ async function downloadFile(path, filename) {
         reader.readAsDataURL(blob);
       });
       const fs = window.Capacitor.Plugins.Filesystem;
-      const result = await fs.writeFile({ path: `Download/MiniMindPro/${filename}`, data: base64, directory: 'EXTERNAL_STORAGE', recursive: true });
-      toast(`已保存到下载目录：${result.uri || filename}`);
+      const targets = [
+        { path: `Download/MiniMindPro/${filename}`, directory: 'EXTERNAL_STORAGE' },
+        { path: `MiniMindPro/${filename}`, directory: 'DOCUMENTS' },
+        { path: filename, directory: 'CACHE' },
+      ];
+      let savedUri = '';
+      for (const target of targets) {
+        try {
+          const result = await fs.writeFile({ ...target, data: base64, recursive: true });
+          savedUri = result.uri || target.path;
+          break;
+        } catch { /* 换下一个可写目录 */ }
+      }
+      if (!savedUri) throw new Error('系统限制了文件写入');
+      toast(`已保存：${savedUri}`);
       return;
     } catch (err) {
       toast(`保存失败：${err.message}`, 'err');

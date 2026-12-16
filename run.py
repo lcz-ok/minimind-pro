@@ -89,11 +89,17 @@ def main():
             import webview
 
             bridge = Bridge()
-            window = webview.create_window(
-                f"{paths.APP_NAME} {paths.VERSION}", url,
-                width=1320, height=880, min_size=(980, 640),
-                background_color="#0b1017", js_api=bridge,
-            )
+            try:
+                window = webview.create_window(
+                    f"{paths.APP_NAME} {paths.VERSION}", url,
+                    width=1320, height=880, min_size=(980, 640),
+                    background_color="#0b1017", js_api=bridge,
+                )
+            except TypeError:
+                window = webview.create_window(
+                    f"{paths.APP_NAME} {paths.VERSION}", url,
+                    width=1320, height=880, min_size=(980, 640), js_api=bridge,
+                )
             bridge.window = window
             webview.start()
             return
