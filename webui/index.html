@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#080b11" />
+<meta name="description" content="MiniMind Pro — 图形化的大模型训练工作台：数据、训练、模型、对话，全部点选完成。" />
+<title>MiniMind Pro</title>
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" href="/assets/icon-192.png" />
+<link rel="apple-touch-icon" href="/assets/icon-192.png" />
+<link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+<div id="boot" class="boot-screen">
+  <div class="boot-mark">
+    <div class="logo-orb"></div>
+    <div class="boot-text">MiniMind <span>Pro</span></div>
+    <div class="boot-sub">正在连接训练引擎…</div>
+  </div>
+</div>
+
+<div id="app" class="app-shell hidden">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark"><span></span></div>
+      <div class="brand-text">
+        <strong>MiniMind <em>Pro</em></strong>
+        <small>图形化训练工作台</small>
+      </div>
+    </div>
+    <nav class="nav" id="nav"></nav>
+    <div class="sidebar-foot">
+      <div class="engine-pill" id="engine-pill">
+        <span class="dot"></span><span id="engine-pill-text">引擎就绪</span>
+      </div>
+      <button class="theme-toggle" id="theme-toggle" title="切换深浅色">
+        <span class="theme-ico" id="theme-ico"></span><span id="theme-label">深色</span>
+      </button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="topbar-head">
+        <h1 id="page-title">总览</h1>
+        <p id="page-sub">从这里开始你的第一次训练</p>
+      </div>
+      <div class="topbar-actions">
+        <div class="chip" id="chip-kernel" title="MiniMind 内核状态">内核检测中</div>
+        <div class="chip" id="chip-device" title="训练设备">设备检测中</div>
+        <div class="chip chip-run hidden" id="chip-run"><span class="dot"></span><span>训练中</span></div>
+        <button class="icon-btn" id="btn-open-dir" title="打开工作目录"></button>
+      </div>
+    </header>
+    <div id="view" class="view"></div>
+  </main>
+
+  <nav class="mobile-nav" id="mobile-nav"></nav>
+</div>
+
+<div id="modal-root"></div>
+<div id="toast-root" class="toast-root"></div>
+<input type="file" id="file-picker" class="hidden" />
+<script src="/js/app.js"></script>
+</body>
+</html>

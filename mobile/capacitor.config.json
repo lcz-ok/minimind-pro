@@ -1,0 +1,13 @@
+{
+  "appId": "com.lczok.minimindpro",
+  "appName": "MiniMind Pro",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#070a10"
+  }
+}

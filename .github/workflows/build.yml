@@ -1,0 +1,103 @@
+name: build
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows 桌面版
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装打包依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller pywebview
+
+      - name: 打包可执行程序
+        run: |
+          pyinstaller --noconfirm --clean --windowed --name MiniMindPro `
+            --icon webui/assets/app-icon.ico `
+            --add-data "webui;webui" `
+            --add-data "engine/chat_worker.py;engine" `
+            --collect-all webview `
+            --hidden-import clr `
+            run.py
+
+      - name: 压缩发布包
+        run: |
+          Copy-Item README.md dist/MiniMindPro/README.md -Force
+          Compress-Archive -Path dist/MiniMindPro/* -DestinationPath MiniMindPro-${{ github.ref_name }}-windows-x64.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-build
+          path: MiniMindPro-*-windows-x64.zip
+
+  android:
+    name: Android 手机版
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: 构建 Web 资源并同步 Android 工程
+        working-directory: mobile
+        run: |
+          npm ci
+          npm run sync:android
+
+      - name: 打包 APK
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: 重命名安装包
+        run: |
+          mkdir -p artifacts
+          cp mobile/android/app/build/outputs/apk/debug/app-debug.apk "artifacts/MiniMindPro-${{ github.ref_name }}-android.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-build
+          path: artifacts/*.apk
+
+  release:
+    name: 发布 Release
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: 上传安装包到 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          find dist -type f -maxdepth 3 | sed 's/^/资产：/'
+          gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "$REPO" --title "MiniMind Pro $TAG" --notes "MiniMind Pro $TAG 安装包"
+          find dist -type f \( -name "*.zip" -o -name "*.apk" \) -exec gh release upload "$TAG" {} --repo "$REPO" --clobber \;

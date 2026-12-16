@@ -1,0 +1,2 @@
+# 桌面窗口模式需要（可选）：不安装也能用浏览器打开界面
+pywebview>=5.1; platform_system != "Linux"

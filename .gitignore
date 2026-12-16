@@ -1,0 +1,27 @@
+# MiniMind Pro 运行时产物（工作目录与应用同目录）
+/datasets/
+/out/
+/checkpoints/
+/logs/
+/tmp/
+/config.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+build/
+dist/
+*.spec
+
+# 前端 / 移动端
+mobile/node_modules/
+mobile/www/
+mobile/android/.gradle/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/local.properties
+mobile/android/.idea/
+*.log
+.DS_Store
