@@ -2,7 +2,9 @@
 
 **把训练 MiniMind 的命令，全部变成按钮。**
 
-MiniMind Pro 是一个图形化的大模型训练工作台：导入数据、选择参数、启动训练、实时看 loss 曲线、管理模型产物、训练完直接对话测试 —— 全程点选完成，不用再记任何命令行参数。同一套界面同时提供 **电脑应用** 与 **手机应用**，训练中途保存的权重会自动归档。
+MiniMind Pro 是一个图形化的大模型训练工作台：导入数据、选择参数、启动训练、实时看 loss 曲线、管理模型产物、训练完直接对话测试 —— 全程点选完成，不用再记任何命令行参数。同一套界面同时提供 **Windows / Linux 电脑应用** 与 **Android 手机应用**，训练中途保存的权重会自动归档。
+
+> **2.0 新变化**：新增 Linux 版本；首次启动可选择「炫酷 / 简洁」界面风格与「中文 / English」界面语言（设置里随时可改，界面语言不影响模型回答的语言）；设置页新增「训练文件格式」卡片，列出预训练、SFT、DPO 的文件格式、默认文件，并可一键生成示例数据集。
 
 ![MiniMind Pro](docs/banner.png)
 
@@ -16,6 +18,8 @@ MiniMind Pro 是一个图形化的大模型训练工作台：导入数据、选�
 | 模型管理 | 统一查看 `out/` 与 `checkpoints/` 里的权重，支持下载、删除、跳转目录 |
 | 对话测试 | 加载训练好的权重直接流式聊天，可调温度 / top_p / 生成长度 |
 | 环境管家 | 自动检测 Python / PyTorch / CUDA / 内核；缺什么就在设置里点一下自动安装，可选清华镜像、CPU 或 CUDA 版本 |
+| 界面定制 | 首次启动选择界面风格（炫酷 / 简洁）与界面语言（中文 / English），设置页随时切换 |
+| 格式说明 | 设置页列出每类训练任务的文件格式、必需字段、默认文件名与示例，可一键生成示例数据集 |
 | 手机连接 | 开启后手机和电脑连同一 WiFi 即可远程启动、监控训练；手机内存足够时也能在手机本机训练 |
 
 ## 快速开始
@@ -24,25 +28,29 @@ MiniMind Pro 是一个图形化的大模型训练工作台：导入数据、选�
 
 到 [Releases](https://github.com/lcz-ok/minimind-pro/releases) 下载：
 
-- 电脑：`MiniMindPro-*-windows-x64.zip`，解压后双击 `MiniMindPro.exe`
+- Windows：`MiniMindPro-*-windows-x64.zip`，解压后双击 `MiniMindPro.exe`
+- Linux：`MiniMindPro-*-linux-x64.tar.gz`，解压后运行 `./MiniMindPro/MiniMindPro`（或执行 `bash MiniMindPro/install.sh` 注册开始菜单图标）
 - 手机：`MiniMindPro-*-android.apk`，安装后打开
 
 > Windows 版是免安装绿色版，第一次运行如提示“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”即可。
+> Linux 版不依赖系统 Python，自带运行环境；没有图形界面时会自动用默认浏览器打开。
 
 ### 方式二：源码运行
 
 ```bash
 git clone https://github.com/lcz-ok/minimind-pro.git
 cd minimind-pro
-python run.py            # 桌面窗口（需要 pywebview，可选）
-python run.py --no-window # 只启动服务，用浏览器打开 http://127.0.0.1:8686
+python3 run.py            # 桌面窗口（需要 pywebview，可选）
+python3 run.py --no-window # 只启动服务，用浏览器打开 http://127.0.0.1:8686
 ```
 
-要求 Python 3.9+，界面零第三方依赖；只有想用桌面原生窗口时才需要：
+Windows / macOS / Linux 都适用，要求 Python 3.9+；界面零第三方依赖，只有想用桌面原生窗口时才需要：
 
 ```bash
 pip install pywebview
 ```
+
+Linux 上没有安装 pywebview 时，会自动改用系统默认浏览器打开界面。
 
 ## 第一次训练：4 步
 
@@ -71,6 +79,19 @@ TXT 转换支持：
 | 问答对话（问：/答：标记） | 客服记录、教材问答 | 自动识别 `问：/答：`、`Q:/A:`、`用户:/助手:` |
 | 问答对话（自定义分隔符） | 结构化文档 | 自定义样本分隔符与问答分隔符 |
 | 每行一问一答（TSV） | Excel / 表格导出 | `问题<TAB>回答` 或 `问题 ||| 回答` |
+
+## 训练文件格式
+
+打开应用 **设置 → 训练文件格式**，可以看到每类任务的完整说明（字段、默认文件名、示例），每个格式都能一键「生成示例文件」到 `datasets/` 目录，先跑通流程再换自己的数据。
+
+| 任务 | 默认文件 | 每行结构 |
+| --- | --- | --- |
+| 预训练 | `sample_pretrain.jsonl` | `{"text": "一段连续文本"}` |
+| 全参 SFT / LoRA 微调 | `sample_sft.jsonl` | `{"conversations": [{"role": "user", "content": "..."}, {"role": "assistant", "content": "..."}]}` |
+| DPO 偏好对齐 | `sample_dpo.jsonl` | `{"chosen": [...], "rejected": [...]}` |
+| TXT 纯文本 | `sample_text.txt` | 任意文本，在「数据」页转换后使用 |
+
+> 界面语言只影响按钮、菜单等界面文字；模型用哪种语言回答，取决于训练数据本身的语言。
 
 ## 文件保存位置
 
@@ -121,10 +142,11 @@ minimind-pro/
 │   ├── artifacts.py       # 模型产物管理
 │   ├── chat.py            # 对话会话管理
 │   └── chat_worker.py     # 独立推理进程
-├── webui/                 # 桌面 + 手机共用界面（原生 HTML/CSS/JS）
+├── webui/                 # 桌面 + 手机共用界面（原生 HTML/CSS/JS，内置中英文案）
 ├── mobile/                # Capacitor Android 工程
+├── linux/                 # Linux 安装脚本（注册开始菜单图标）
 ├── scripts/               # Termux 本机训练脚本
-└── .github/workflows/     # 自动构建 Windows 安装包与 Android APK
+└── .github/workflows/     # 自动构建 Windows / Linux / Android 安装包
 ```
 
 ## 常见问题
@@ -146,8 +168,9 @@ minimind-pro/
 
 ## 构建
 
-- Windows 安装包与 Android APK 由 GitHub Actions 自动构建（`.github/workflows/build.yml`），推送 `v*` 标签即自动发布 Release。
+- Windows（zip）、Linux（tar.gz）与 Android（APK）安装包由 GitHub Actions 自动构建（`.github/workflows/build.yml`），推送 `v*` 标签即自动发布 Release。
 - 本地构建 APK：`cd mobile && npm ci && npm run sync:android && cd android && ./gradlew assembleDebug`。
+- 本地构建 Linux 包：`pip install pyinstaller && pyinstaller --onedir --name MiniMindPro --add-data "webui:webui" --add-data "engine/chat_worker.py:engine" run.py`。
 
 ## 致谢
 

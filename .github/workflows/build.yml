@@ -82,9 +82,45 @@ jobs:
           name: android-build
           path: artifacts/*.apk
 
+  linux:
+    name: Linux 桌面版
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装打包依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller
+
+      - name: 打包可执行程序
+        run: |
+          pyinstaller --noconfirm --clean --onedir --noconsole \
+            --name MiniMindPro \
+            --add-data "webui:webui" \
+            --add-data "engine/chat_worker.py:engine" \
+            run.py
+
+      - name: 组装发布包
+        run: |
+          cp README.md dist/MiniMindPro/
+          cp linux/install.sh dist/MiniMindPro/install.sh
+          cp webui/assets/icon-512.png dist/MiniMindPro/minimind-pro.png
+          chmod +x dist/MiniMindPro/install.sh dist/MiniMindPro/MiniMindPro
+          tar -czf "MiniMindPro-${{ github.ref_name }}-linux-x64.tar.gz" -C dist MiniMindPro
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-build
+          path: MiniMindPro-*-linux-x64.tar.gz
+
   release:
     name: 发布 Release
-    needs: [windows, android]
+    needs: [windows, android, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -100,4 +136,4 @@ jobs:
           find dist -type f -maxdepth 3 | sed 's/^/资产：/'
           gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 || \
             gh release create "$TAG" --repo "$REPO" --title "MiniMind Pro $TAG" --notes "MiniMind Pro $TAG 安装包"
-          find dist -type f \( -name "*.zip" -o -name "*.apk" \) -exec gh release upload "$TAG" {} --repo "$REPO" --clobber \;
+          find dist -type f \( -name "*.zip" -o -name "*.apk" -o -name "*.tar.gz" \) -exec gh release upload "$TAG" {} --repo "$REPO" --clobber \;

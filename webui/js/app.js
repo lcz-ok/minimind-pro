@@ -51,6 +51,12 @@ const fmt = {
   },
   num(value) {
     if (value == null) return '—';
+    if (lang.current === 'en') {
+      if (value >= 1000000000) return (value / 1000000000).toFixed(1) + 'B';
+      if (value >= 1000000) return (value / 1000000).toFixed(1) + 'M';
+      if (value >= 10000) return (value / 1000).toFixed(1) + 'K';
+      return String(value);
+    }
     if (value >= 100000000) return (value / 100000000).toFixed(1) + ' 亿';
     if (value >= 10000) return (value / 10000).toFixed(1) + ' 万';
     return String(value);
@@ -75,6 +81,563 @@ const fmt = {
     return Number(value).toExponential(2);
   },
 };
+
+/* ============================================================ 多语言 & 界面风格 */
+const LANG_KEY = 'minimind-pro-lang';
+const STYLE_KEY = 'minimind-pro-style';
+const ONBOARD_KEY = 'minimind-pro-onboarded';
+const lang = { current: 'zh' };
+
+/* 中文 → 英文词典：界面文案全部在这里集中维护，模型输出不翻译 */
+const EN = {
+  /* 导航 / 框架 */
+  '总览': 'Overview',
+  '数据': 'Data',
+  '训练': 'Train',
+  '模型': 'Models',
+  '对话': 'Chat',
+  '设置': 'Settings',
+  '从这里开始你的第一次训练': 'Start your first training run here',
+  '导入 JSON / TXT，一键转成 MiniMind 训练集': 'Import JSON / TXT, convert to MiniMind datasets',
+  '所有参数点选完成，实时查看 loss 曲线': 'Click through every parameter and watch the loss curve live',
+  '训练产物与中途保存的权重都在这里': 'Training outputs and mid-run weights live here',
+  '训练完直接和模型聊两句': 'Chat with your model right after training',
+  '内核、依赖、存储与手机连接': 'Kernel, dependencies, storage and phone link',
+  '正在连接训练引擎…': 'Connecting to the training engine…',
+  '图形化训练工作台': 'Visual training workbench',
+  '切换深浅色': 'Toggle color scheme',
+  '深色': 'Dark',
+  '浅色': 'Light',
+  '内核检测中': 'Checking kernel',
+  'MiniMind 内核状态': 'MiniMind kernel status',
+  '训练设备': 'Training device',
+  '设备检测中': 'Detecting device',
+  '训练中': 'Training',
+  '打开工作目录': 'Open workspace folder',
+
+  /* 总览 */
+  '把命令变成按钮，': 'Commands become buttons, ',
+  '点几下就开训': 'train in a few clicks',
+  'MiniMind Pro 把数据准备、参数配置、训练监控、产物管理全部做成了图形界面。电脑和手机共用同一套界面，训练中途保存的权重会自动收进「模型」页。':
+    'MiniMind Pro turns data prep, parameter tuning, training monitoring and output management into a graphical interface. Desktop and phone share the same UI, and weights saved mid-run land in the Models page automatically.',
+  '开始训练': 'Start training',
+  '导入数据': 'Import data',
+  '一键获取 MiniMind 内核': 'Fetch MiniMind kernel',
+  '一键获取内核': 'Fetch kernel',
+  '准备数据': 'Prepare data',
+  '拖入 TXT 或 JSONL，自动转成训练格式': 'Drop TXT or JSONL — converted automatically',
+  '选择任务与参数': 'Pick task & parameters',
+  '预训练 / SFT / LoRA / DPO 点选即可': 'Pre-train / SFT / LoRA / DPO in one click',
+  '拿走去用': 'Use the weights',
+  '权重自动归档，可下载、可对话测试': 'Weights are archived: download or chat',
+  '个': '',
+  '数据集': 'Datasets',
+  '模型产物': 'Model outputs',
+  '训练状态': 'Training status',
+  '运行设备': 'Running on',
+  '随时可以开始': 'Ready when you are',
+  '检测中…': 'Detecting…',
+  '环境检查': 'Environment check',
+  '这四项都变成绿色，就可以顺利开训': 'Make all four green and you are ready to train',
+  '重新检测': 'Re-check',
+  'Python 运行环境': 'Python runtime',
+  '未找到 Python，请到设置里指定': 'Python not found — set it in Settings',
+  '去设置': 'Open settings',
+  'PyTorch 训练框架': 'PyTorch framework',
+  '未安装，可在设置里一键安装': 'Not installed — one-click install in Settings',
+  '去安装': 'Install',
+  'MiniMind 训练内核': 'MiniMind kernel',
+  '未找到内核目录，可一键获取': 'Kernel folder not found — fetch it in one click',
+  '获取内核': 'Get kernel',
+  '最近训练曲线': 'Recent loss curve',
+  '开始训练后这里会实时绘制 loss': 'The loss curve appears here once training starts',
+  '训练面板': 'Training panel',
+  '还没有训练记录，先去「训练」页启动一次任务': 'No runs yet — start one on the Train page',
+  '最近产物': 'Recent outputs',
+  '训练完成或中途保存的权重文件': 'Weights from finished or paused runs',
+  '查看全部': 'View all',
+  '下载': 'Download',
+  '还没有模型产物': 'No model outputs yet',
+  '完成一次训练后，权重会自动出现在这里': 'They appear here after your first training run',
+
+  /* 数据 */
+  '我的数据集': 'My datasets',
+  '支持 MiniMind 的 JSONL，以及任意 TXT / Markdown 文本': 'MiniMind JSONL plus any TXT / Markdown text',
+  '数据集目录': 'Dataset folder',
+  '导入文件': 'Import file',
+  '也可以直接粘贴本机文件路径，例如 D:\\data\\sft.jsonl': 'Or paste a local path, e.g. D:\\data\\sft.jsonl',
+  '按路径导入': 'Import by path',
+  '还没有数据集': 'No datasets yet',
+  '导入 JSONL，或在下面把 TXT 转成训练集': 'Import JSONL, or convert TXT below',
+  '预览': 'Preview',
+  '去训练': 'Train',
+  'TXT 转训练集': 'Convert TXT to dataset',
+  '纯文本也能训练：选择文本 → 选切分方式 → 一键转换': 'Plain text works too: pick a file → choose a mode → convert',
+  '本地转换，不上传云端': 'Converted locally, never uploaded',
+  '点击选择或拖入 TXT 文件': 'Click or drop a TXT file',
+  '支持 .txt / .md / .csv，自动识别 UTF-8 / GBK 编码': 'Supports .txt / .md / .csv, auto-detects UTF-8 / GBK',
+  '输出文件名': 'Output filename',
+  '留空自动命名': 'Leave blank to auto-name',
+  '去重': 'Deduplicate',
+  '丢弃完全重复的样本': 'Drop exactly duplicated samples',
+  '打乱顺序': 'Shuffle',
+  '随机打乱样本，训练更均匀': 'Randomize the order for even training',
+  '转换方式': 'Conversion mode',
+  '每段字符数': 'Chars per chunk',
+  '段落重叠字符': 'Chunk overlap',
+  '最短保留长度': 'Minimum length',
+  '样本分隔符': 'Sample separator',
+  '问题/答案分隔符': 'Question / answer separator',
+  '会自动识别 “问：/答：”、“Q:/A:”、“用户:/助手:” 等常见标记，并按顺序配对。':
+    'Common markers such as “问：/答：”, “Q:/A:” and “用户:/助手:” are recognized and paired in order.',
+  '每行一对，格式为 “问题 + Tab + 回答”，也支持 “问题 ||| 回答”。':
+    'One pair per line: “question + Tab + answer”, or “question ||| answer”.',
+  '开始转换为训练集': 'Convert to dataset',
+  '预训练语料（长文本切块）': 'Pre-training text (chunked)',
+  '把 TXT 按段落拼接到固定长度，生成 {"text": ...} 格式，适合基座预训练。':
+    'Packs paragraphs into fixed-length chunks as {"text": ...} — ideal for base pre-training.',
+  '问答对话（问：/答：标记）': 'Q&A dialogue (问：/答： markers)',
+  '识别 “问：/答：”、“Q:/A:”、“用户:/助手:” 等标记，生成多轮对话样本。':
+    'Detects markers such as 问：/答：, Q:/A: and 用户:/助手: and builds multi-turn samples.',
+  '问答对话（自定义分隔符）': 'Q&A dialogue (custom separators)',
+  '自定义每对问答之间的分隔符与问题答案之间的分隔符，适合结构化文本。':
+    'Set your own pair separator and question/answer separator — good for structured text.',
+  '每行一问一答（TSV）': 'One Q&A per line (TSV)',
+  '每行格式为 “问题<TAB>回答”，适合从表格/Excel 导出的文本。':
+    'Each line is “question<TAB>answer”, ideal for spreadsheet exports.',
+  '转换结果会保存为 JSONL，并自动出现在上方数据集列表中，可直接用于训练。':
+    'The result is saved as JSONL, listed above, and ready for training.',
+  '没有可预览的内容': 'Nothing to preview',
+
+  /* 训练 */
+  '基础参数': 'Basic',
+  '模型结构': 'Model',
+  '进阶设置': 'Advanced',
+  '只需关注带说明的几项，其余保持默认即可': 'Only the documented fields matter — keep the rest as-is',
+  '推荐配置': 'Recommended preset',
+  '训练产物会保存到': 'Outputs are saved to',
+  '，中途按保存间隔自动落盘。': ', with mid-run saves at the configured interval.',
+  '手机端默认使用下载目录。': 'Phones save to the download folder by default.',
+  '训练进行中…': 'Training in progress…',
+  '停止训练': 'Stop training',
+  '命令预览': 'Command preview',
+  '选择参数后启动训练即可看到完整命令': 'Start a run to see the full command here',
+  '实时监控': 'Live monitor',
+  '启动训练后这里会实时刷新': 'Refreshes live once training starts',
+  '学习率': 'Learning rate',
+  '已用时': 'Elapsed',
+  '累计步数': 'Steps',
+  '等待第一条 loss 日志…': 'Waiting for the first loss log…',
+  '训练日志': 'Training log',
+  '日志目录': 'Log folder',
+  '选择数据集…': 'Choose a dataset…',
+  '或直接填写 JSONL 绝对路径': 'Or enter an absolute JSONL path',
+  '自动滚动：开': 'Auto-scroll: on',
+  '自动滚动：关': 'Auto-scroll: off',
+
+  /* 训练任务模板 */
+  '预训练': 'Pre-training',
+  '从零开始学习语言规律，是后面所有训练的基础': 'Learn language patterns from scratch — the base for everything else',
+  '全参 SFT': 'Full SFT',
+  '用问答数据教会模型按指令回答': 'Teach the model to follow instructions with Q&A data',
+  'LoRA 微调': 'LoRA tuning',
+  '冻结主体只训练少量参数，低成本定制风格/领域能力': 'Freeze the base model, train a few parameters, customize cheaply',
+  'DPO 偏好对齐': 'DPO alignment',
+  '用“好回答/坏回答”偏好数据让模型更符合人类喜好': 'Preference pairs steer the model toward answers people like',
+
+  /* 训练参数 */
+  '训练数据': 'Training data',
+  '从“数据”页导入的数据集，或直接填写文件路径': 'A dataset imported on the Data page, or a direct file path',
+  '训练轮数': 'Epochs',
+  '批大小': 'Batch size',
+  '梯度累积': 'Gradient accumulation',
+  '显存不足时增大，等效放大批大小': 'Raise it when VRAM is tight; it scales the effective batch size',
+  '最大序列长度': 'Max sequence length',
+  '中文 1 token ≈ 1.5~1.7 字符': 'Roughly 1 token ≈ 1.5–1.7 Chinese characters',
+  '保存间隔（步）': 'Save interval (steps)',
+  '训练中途也会按此间隔自动保存，随时可以停下来带走模型': 'Weights are saved at this interval too, so you can stop anytime',
+  '基于权重': 'Base weights',
+  'none 表示从头训练；也可填写已有权重前缀，如 pretrain / full_sft': 'none means from scratch; or a weight prefix such as pretrain / full_sft',
+  '隐藏层维度': 'Hidden size',
+  '隐藏层数': 'Hidden layers',
+  'MoE 架构': 'MoE architecture',
+  '混合精度': 'Mixed precision',
+  '训练设备': 'Device',
+  '留空则自动选择（有 GPU 用 GPU）': 'Leave empty to auto-select (GPU when available)',
+  '自动': 'Auto',
+  '学习率预热比例': 'Warmup ratio',
+  '线性 warmup 占总步数比例，0 表示关闭': 'Share of steps used for linear warmup; 0 disables it',
+  '梯度裁剪': 'Gradient clip',
+  '数据加载线程': 'Dataloader workers',
+  '日志打印间隔': 'Log interval',
+  '随机种子': 'Random seed',
+  '断点续训': 'Resume training',
+  '检测到上次的 checkpoint 时自动接着训练': 'Continue from the last checkpoint when one exists',
+  '启用 W&B 记录': 'Enable W&B logging',
+  'torch.compile 加速': 'torch.compile',
+  'LoRA rank': 'LoRA rank',
+  'LoRA alpha': 'LoRA alpha',
+  '留空表示等于 rank': 'Leave empty to use the rank',
+  'LoRA 权重名': 'LoRA weight name',
+  '保存为 <名称>_<维度>.pth': 'Saved as <name>_<size>.pth',
+  'DPO beta': 'DPO beta',
+
+  /* 模型 / 产物 */
+  '刷新': 'Refresh',
+  '输出目录': 'Output folder',
+  '模型输出': 'Model output',
+  '训练断点': 'Checkpoints',
+  '训练日志': 'Training logs',
+  '还没有训练产物': 'No training outputs yet',
+  '存放位置': 'Storage locations',
+  '可在设置中查看完整路径': 'Full paths are shown in Settings',
+  '预训练权重': 'Pre-train weights',
+  'SFT 权重': 'SFT weights',
+  'LoRA 权重': 'LoRA weights',
+  'DPO 权重': 'DPO weights',
+  'RLHF 权重': 'RLHF weights',
+  '权重文件': 'Weight file',
+  '预训练语料': 'Pre-train corpus',
+  '对话微调': 'Instruction tuning',
+  '偏好对齐': 'Preference alignment',
+  '问答对': 'Q&A pairs',
+  '未识别': 'Unrecognized',
+
+  /* 对话 */
+  '对话设置': 'Chat settings',
+  '加载后即可流式测试': 'Load a model to test streaming',
+  '选择权重': 'Choose weights',
+  '选择模型产物…': 'Choose a model output…',
+  '温度': 'Temperature',
+  '最大生成长度': 'Max new tokens',
+  '重新加载模型': 'Reload model',
+  '加载模型': 'Load model',
+  '卸载模型': 'Unload model',
+  '未加载': 'Not loaded',
+  '正在加载模型…': 'Loading model…',
+  '已加载 ·': 'Loaded ·',
+  '检测不到 PyTorch，请先到「设置 → 训练环境」安装依赖，否则无法加载模型。':
+    'PyTorch not detected. Install the dependencies in Settings → Training dependencies first.',
+  '还没有可用的权重，先完成一次训练吧。': 'No weights yet — finish a training run first.',
+  '和你的模型聊聊': 'Chat with your model',
+  '先在左侧加载模型，然后输入一句话试试': 'Load a model on the left, then say hi',
+  '输入内容，Enter 发送，Shift + Enter 换行': 'Type a message — Enter to send, Shift + Enter for a new line',
+  '发送': 'Send',
+  '界面语言只影响按钮、菜单等界面文字，不会改变模型回答的语言；模型回答的语言由训练数据的语言决定。':
+    'The interface language only changes menus and buttons. Model replies follow the language of your training data.',
+
+  /* 设置 */
+  '应用会调用这里的训练脚本来跑任务': 'Training scripts in this folder run your jobs',
+  '已就绪': 'Ready',
+  '未找到': 'Not found',
+  '内核目录': 'Kernel folder',
+  '包含 trainer/ 与 model/ 的目录': 'Folder containing trainer/ and model/',
+  '选择目录': 'Choose folder',
+  '还没有内核？点下面的按钮，应用会自动从 GitHub 获取官方 MiniMind 项目。':
+    'No kernel yet? The button below clones the official MiniMind project from GitHub.',
+  '保存并检测': 'Save & check',
+  '打开目录': 'Open folder',
+  '内核检测结果：': 'Kernel check: ',
+  '训练脚本齐全': 'all training scripts found',
+  '缺少训练脚本，请重新指定目录': 'training scripts missing — choose another folder',
+  '· 分词器已就绪': ' · tokenizer ready',
+  '训练实际使用的解释器（建议 Python 3.10 ~ 3.12）': 'Interpreter used for training (Python 3.10–3.12 recommended)',
+  '检测': 'Check',
+  'Python 路径': 'Python path',
+  '留空自动查找，例如 C:\\Python312\\python.exe': 'Leave blank to auto-detect, e.g. /usr/bin/python3',
+  '查看环境总览': 'Environment overview',
+  '解释器': 'Interpreter',
+  'Python 版本': 'Python version',
+  'CPU / 内存': 'CPU / memory',
+  '训练依赖': 'Training dependencies',
+  '没装过的库可以在这里一键安装，无需敲命令': 'Install missing libraries here — no commands needed',
+  'PyTorch 已安装': 'PyTorch installed',
+  'PyTorch 未安装': 'PyTorch missing',
+  '未安装': 'Not installed',
+  'PyTorch 版本': 'PyTorch build',
+  '默认源（自动选择）': 'Default (auto)',
+  'CPU 版（体积小）': 'CPU build (smaller)',
+  '不安装 torch': 'Skip torch',
+  'pip 镜像源': 'pip index',
+  '默认官方源': 'Official PyPI',
+  '清华镜像（国内推荐）': 'Tsinghua mirror (China)',
+  '阿里云镜像': 'Aliyun mirror',
+  '附加组件': 'Extras',
+  '最小训练依赖（推荐）': 'Minimal (recommended)',
+  '最小依赖 + 常用扩展': 'Minimal + common extras',
+  '最小依赖 + W&B 记录': 'Minimal + W&B',
+  '一键安装 / 更新依赖': 'Install / update dependencies',
+  '安装过程会实时显示日志，可能需要几分钟': 'Logs stream live; this can take a few minutes',
+  '手机连接': 'Phone link',
+  '手机和电脑连同一个 WiFi，即可用手机训练/监控': 'Same Wi-Fi as your PC, then train or monitor from your phone',
+  '在手机 App 或浏览器里输入下面的地址（已包含访问令牌，请勿公开分享）：':
+    'Open one of these addresses on your phone (tokens included — keep them private):',
+  '没有检测到局域网地址，请确认设备已联网。': 'No LAN address detected — check the network connection.',
+  '手机也可以本地训练：安装 Termux 后运行仓库里的': 'Phones can train locally too: install Termux and run',
+  '，手机内存足够时即可在本机开训，产物默认保存在手机下载目录。':
+    ' — with enough RAM you can train on-device; outputs go to the phone download folder.',
+  '开启后，同一局域网内的手机可以通过应用内地址连接这台电脑，直接启动/监控训练。所有请求都需要令牌校验。':
+    'When enabled, phones on the same Wi-Fi can connect with the address shown here to start or monitor training. Every request is token-checked.',
+  '存储位置': 'Storage locations',
+  '手机端默认保存到下载目录': 'Phones save to the download folder',
+  '电脑端默认与应用同目录': 'Desktops save next to the app',
+  '打开': 'Open',
+  '工作目录': 'Workspace',
+  '打开输出目录': 'Open output folder',
+  '打开日志目录': 'Open log folder',
+  '关于': 'About',
+  'MiniMind Pro 让训练 MiniMind 不必再记命令': 'MiniMind Pro means no more memorizing commands',
+  '版本': 'Version',
+  '运行平台': 'Platform',
+  '界面主题': 'Theme',
+  '开源地址': 'Repository',
+  '复制': 'Copy',
+  '界面': 'Interface',
+  '界面风格': 'Interface style',
+  '界面语言': 'Interface language',
+  '选择你喜欢的界面外观，设置里随时可以改': 'Pick the look you like — change it anytime in Settings',
+  '炫酷': 'Fancy',
+  '简洁': 'Simple',
+  '渐变光效、动态背景': 'Gradients, glow and motion',
+  '纯色、安静、无动画': 'Flat colors, calm, no motion',
+  '中文': '中文',
+  '重新运行新手引导': 'Replay the welcome guide',
+  '选择你喜欢的界面外观，之后随时可以改': 'Pick the look you like — change it anytime',
+  '炫酷：渐变光效、动态背景；简洁：纯色、安静、无动画': 'Fancy: gradients, glow and motion. Simple: flat, calm, no motion.',
+  '只影响按钮、菜单等界面文字': 'Only changes buttons and menus',
+  '训练文件格式': 'Training file formats',
+  '训练前先看格式：不同任务读取不同的 JSONL 文件，示例可直接生成':
+    'Check the formats first: each task reads its own JSONL file, and samples can be generated here',
+  '打开数据集目录': 'Open dataset folder',
+  '生成示例文件': 'Generate sample',
+  '对应任务：': 'Task: ',
+  '默认文件': 'default file',
+  '提示：预训练读取 {"text": ...}，全参 SFT / LoRA 读取 {"conversations": ...}，DPO 读取 {"chosen": ..., "rejected": ...}。所有格式都可以从 TXT 自动转换得到。':
+    'Tip: Pre-training reads {"text": ...}, Full SFT / LoRA read {"conversations": ...}, DPO reads {"chosen": ..., "rejected": ...}. Every format can also be produced from TXT.',
+
+  /* 弹窗 / 提示 */
+  '取消': 'Cancel',
+  '删除': 'Delete',
+  '删除数据集': 'Delete dataset',
+  '确定要删除': 'Delete',
+  '吗？此操作不可恢复。': 'permanently? This cannot be undone.',
+  '删除模型文件': 'Delete model file',
+  '确定删除': 'Delete',
+  '？训练成果将无法恢复。': '? Training results cannot be recovered.',
+  '知道了': 'Got it',
+  '转换完成': 'Conversion finished',
+  '已生成': 'Created',
+  '已复制到剪贴板': 'Copied to clipboard',
+  '复制失败，请手动选择文本': 'Copy failed — select the text manually',
+  '任务失败，请查看日志': 'Task failed — check the log',
+  '任务完成': 'Task finished',
+  '后台任务': 'Background task',
+  '关闭': 'Close',
+  '已删除': 'Deleted',
+  '已刷新': 'Refreshed',
+  '已恢复推荐配置': 'Recommended preset restored',
+  '已保存，正在检测…': 'Saved, checking…',
+  '内核检测通过': 'Kernel check passed',
+  '目录里没有找到训练脚本': 'No training scripts found in that folder',
+  '当前环境不支持文件夹选择，请手动填写路径': 'Folder picker unavailable — type the path manually',
+  '无法自动打开，请手动前往该目录': 'Could not open it automatically — go there manually',
+  '请先填写文件路径': 'Enter a file path first',
+  '请先选择训练数据': 'Choose training data first',
+  '请先选择 TXT 文件': 'Choose a TXT file first',
+  '请先选择权重文件': 'Choose a weight file first',
+  '正在导入…': 'Importing…',
+  '正在读取文件…': 'Reading file…',
+  '正在转换…': 'Converting…',
+  '正在启动训练…': 'Starting training…',
+  '训练已启动': 'Training started',
+  '已发送停止指令，正在保存…': 'Stop requested — saving now…',
+  '训练完成，权重已保存': 'Training finished, weights saved',
+  '训练异常结束，请查看日志': 'Training ended with an error — check the log',
+  '训练已停止，已保存当前权重': 'Training stopped, current weights saved',
+  '训练结束': 'Training ended',
+  '正在加载模型，请稍候…': 'Loading the model, one moment…',
+  '模型已加载，可以开始对话了': 'Model loaded — start chatting',
+  '已卸载模型': 'Model unloaded',
+  '模型正在生成，请稍候': 'The model is generating — please wait',
+  '推理出错': 'Inference error',
+  '生成失败': 'Generation failed',
+  '文件已就绪，选择转换方式后开始': 'File ready — pick a conversion mode',
+  '正在保存到下载目录…': 'Saving to the Download folder…',
+  '下载失败': 'Download failed',
+  '系统限制了文件写入': 'The system blocked the file write',
+  '地址格式不正确': 'That address is not valid',
+  '已开启手机连接': 'Phone link enabled',
+  '已关闭手机连接': 'Phone link disabled',
+  '界面偏好已保存': 'Interface preferences saved',
+  '欢迎使用 MiniMind': 'Welcome to MiniMind',
+  '欢迎使用 MiniMind Pro 2.0': 'Welcome to MiniMind Pro 2.0',
+  '先选一下界面长什么样、说什么语言，之后在「设置 → 界面」里随时可以改。':
+    'Choose how the interface looks and what language it speaks. You can change both in Settings → Interface.',
+  '开始使用': 'Get started',
+  '连接训练引擎': 'Connect to engine',
+  '手机版需要先连接运行训练引擎的电脑': 'The phone app connects to the PC running the engine',
+  '连接 MiniMind Pro 引擎': 'Connect to the MiniMind Pro engine',
+  '在电脑上打开应用 → 设置 → 手机连接，复制带令牌的地址填到下面。':
+    'Open the app on your PC → Settings → Phone link, then paste the address with the token below.',
+  '引擎地址（含令牌）': 'Engine address (with token)',
+  '连接': 'Connect',
+  '手机想脱离电脑独立训练？在手机安装 Termux 并运行仓库中的 scripts/termux_bootstrap.sh，然后在地址里填 http://127.0.0.1:8686 即可。':
+    'Want to train on the phone alone? Install Termux, run scripts/termux_bootstrap.sh, then use http://127.0.0.1:8686 here.',
+  '内核就绪': 'Kernel ready',
+  '内核缺失': 'Kernel missing',
+  '引擎就绪': 'Engine ready',
+  '等待配置内核': 'Waiting for kernel',
+  'CPU 训练': 'CPU training',
+  '检测设备中': 'Detecting device',
+  '待命中': 'Idle',
+  '已完成': 'Finished',
+  '已失败': 'Failed',
+  '已停止': 'Stopped',
+  '正在停止': 'Stopping',
+
+  /* 服务端常见报错 */
+  '未授权访问，请使用应用内显示的手机连接地址': 'Unauthorized — use the phone address shown inside the app',
+  '请求数据格式错误': 'Malformed request data',
+  '文件不存在': 'File not found',
+  '接口不存在': 'Endpoint not found',
+  '请先在设置里指定 MiniMind 内核目录，或一键获取内核': 'Set the MiniMind kernel folder in Settings, or fetch it in one click',
+  '请先在设置里指定 MiniMind 内核目录': 'Set the MiniMind kernel folder in Settings first',
+  '没有找到可用的 Python，请到设置里指定': 'No usable Python found — set it in Settings',
+  '没有找到可用的 Python，请先在设置里指定 Python 路径': 'No usable Python found — set the Python path in Settings',
+  '已有训练任务在运行，请先停止': 'A training job is already running — stop it first',
+  '上传内容为空': 'The uploaded file is empty',
+  '作业不存在': 'Job not found',
+  '没有解析出任何样本，请检查文本格式或分隔符设置': 'No samples parsed — check the text format or separators',
+  '没有找到可用的 Python': 'No usable Python found',
+};
+
+/* 动态文案规则：模板里带变量的句子在这里转换 */
+const EN_RULES = [
+  [/^共 (.+) 条样本$/, (m) => `${m[1]} samples`],
+  [/^占用 (.+)$/, (m) => `Uses ${m[1]}`],
+  [/^进度 (.+)$/, (m) => `Progress ${m[1]}`],
+  [/^已找到 Python (.+)$/, (m) => `Found Python ${m[1]}`],
+  [/^torch (.+) · CUDA 可用$/, (m) => `torch ${m[1]} · CUDA available`],
+  [/^开始于 (.+)$/, (m) => `Started ${m[1]}`],
+  [/^已训练 (.+)$/, (m) => `Elapsed ${m[1]}`],
+  [/^已加载 · (.+)$/, (m) => `Loaded · ${m[1]}`],
+  [/^加载失败：(.+)$/, (m) => `Load failed: ${m[1]}`],
+  [/^(.+) 条$/, (m) => `${m[1]} rows`],
+  [/^(.+) 字符$/, (m) => `${m[1]} chars`],
+  [/^(.+) · 已读取$/, (m) => `${m[1]} · loaded`],
+  [/^预览 · (.+)$/, (m) => `Preview · ${m[1]}`],
+  [/^已导入 (.+)（(.+) 条）$/, (m) => `Imported ${m[1]} (${m[2]} rows)`],
+  [/^已生成 (.+)（(.+) 条）$/, (m) => `Created ${m[1]} (${m[2]} rows)`],
+  [/^转换完成：(.+)（(.+) 条）$/, (m) => `Converted: ${m[1]} (${m[2]} rows)`],
+  [/^，共 (.+) 条样本、(.+) 字符。$/, (m) => `, ${m[1]} rows, ${m[2]} chars.`],
+  [/^(\d+) 个文件，共 (.+?) · 训练中途保存的权重也会出现在这里$/, (m) => `${m[1]} files, ${m[2]} total · mid-run saves included`],
+  [/^(\d+) 维$/, (m) => `${m[1]} dim`],
+  [/^(\d+) 核 · (.+)$/, (m) => `${m[1]} cores · ${m[2]}`],
+  [/^已保存：(.+)$/, (m) => `Saved: ${m[1]}`],
+  [/^保存失败：(.+)$/, (m) => `Save failed: ${m[1]}`],
+  [/^请求失败（(.+)）$/, (m) => `Request failed (${m[1]})`],
+  [/^上传失败（(.+)）$/, (m) => `Upload failed (${m[1]})`],
+  [/^训练数据不存在：(.+)$/, (m) => `Training data not found: ${m[1]}`],
+  [/^找不到文件：(.+)$/, (m) => `File not found: ${m[1]}`],
+  [/^MiniMind 内核里找不到 (.+)，请检查内核路径$/, (m) => `Cannot find ${m[1]} in the kernel — check the kernel path`],
+  [/^不支持的转换模式：(.+)$/, (m) => `Unsupported conversion mode: ${m[1]}`],
+  [/^未知任务：(.+)$/, (m) => `Unknown task: ${m[1]}`],
+  [/^未知的示例类型：(.+)$/, (m) => `Unknown sample type: ${m[1]}`],
+  [/^服务异常：(.+)$/, (m) => `Server error: ${m[1]}`],
+  [/^操作失败：(.+)$/, (m) => `Operation failed: ${m[1]}`],
+  [/^(.+) 参数$/, (m) => `${m[1]} parameters`],
+];
+
+function translateText(raw) {
+  if (lang.current !== 'en' || raw == null) return raw;
+  const text = String(raw);
+  if (!/[\u4e00-\u9fa5]/.test(text)) return raw;
+  const parts = text.match(/^(\s*)([\s\S]*?)(\s*)$/);
+  const lead = parts ? parts[1] : '';
+  const core = parts ? parts[2] : text;
+  const tail = parts ? parts[3] : '';
+  if (!core) return raw;
+  let out = EN[core];
+  if (out == null) {
+    for (const [re, repl] of EN_RULES) {
+      const hit = core.match(re);
+      if (hit) { out = typeof repl === 'function' ? repl(hit) : core.replace(re, repl); break; }
+    }
+  }
+  if (out == null) return raw;
+  return lead + out + tail;
+}
+
+const tx = translateText;
+const L = (obj, base) => {
+  if (!obj) return '';
+  if (lang.current === 'en') {
+    const en = obj[`${base}_en`];
+    if (en) return en;
+  }
+  return obj[`${base}_zh`] || obj[base] || '';
+};
+
+const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'CODE', 'PRE']);
+const SKIP_SELECTOR = '.console, .chat-stream, .preview-block, .cmd-box, [data-no-i18n]';
+
+function canTranslate(node) {
+  const parent = node.parentElement;
+  if (!parent || SKIP_TAGS.has(parent.tagName)) return false;
+  return !parent.closest(SKIP_SELECTOR);
+}
+
+function localize(root = document.body) {
+  if (lang.current !== 'en' || !root) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (!node.nodeValue || !/[\u4e00-\u9fa5]/.test(node.nodeValue)) return NodeFilter.FILTER_REJECT;
+      return canTranslate(node) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+    },
+  });
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  nodes.forEach((node) => { node.nodeValue = translateText(node.nodeValue); });
+  if (root.querySelectorAll) {
+    root.querySelectorAll('[placeholder], [title], [aria-label]').forEach((el) => {
+      ['placeholder', 'title', 'aria-label'].forEach((attr) => {
+        const value = el.getAttribute(attr);
+        if (value && /[\u4e00-\u9fa5]/.test(value)) el.setAttribute(attr, translateText(value));
+      });
+    });
+  }
+}
+
+function applyStyle(style, persist) {
+  const value = style === 'simple' ? 'simple' : 'fancy';
+  document.documentElement.dataset.style = value;
+  if (persist) localStorage.setItem(STYLE_KEY, value);
+  return value;
+}
+
+function currentStyle() {
+  return document.documentElement.dataset.style === 'simple' ? 'simple' : 'fancy';
+}
+
+function setLang(next, opts = {}) {
+  lang.current = next === 'en' ? 'en' : 'zh';
+  localStorage.setItem(LANG_KEY, lang.current);
+  document.documentElement.lang = lang.current === 'en' ? 'en' : 'zh-CN';
+  if (opts.preview) {
+    if ($('#onboard')) renderOnboarding();
+    return;
+  }
+  const meta = NAV.find((item) => item.id === S.view) || NAV[0];
+  const title = $('#page-title');
+  const sub = $('#page-sub');
+  if (title) title.textContent = meta.label;
+  if (sub) sub.textContent = meta.sub;
+  renderNav();
+  renderThemeLabel();
+  if (S.boot) renderView();
+  updateGlobalChips();
+  localize();
+}
 
 function drawChart(canvas, points, options = {}) {
   if (!canvas || !canvas.getContext) return;
@@ -186,10 +749,12 @@ function drawChart(canvas, points, options = {}) {
   ctx.fillText(`step ${xMax}`, W - pad.r, H - 6);
 }
 
-function toast(message, type = 'ok', ms = 3200) {  const root = $('#toast-root');
+function toast(message, type = 'ok', ms = 3200) {
+  const text = translateText(message);
+  const root = $('#toast-root');
   const node = document.createElement('div');
   node.className = `toast ${type}`;
-  node.innerHTML = `${type === 'err' ? ICONS.alert : ICONS.check}<span>${esc(message)}</span>`;
+  node.innerHTML = `${type === 'err' ? ICONS.alert : ICONS.check}<span>${esc(text)}</span>`;
   root.appendChild(node);
   setTimeout(() => {
     node.style.transition = 'opacity .3s, transform .3s';
@@ -212,6 +777,7 @@ function modal({ title, body, foot = '', width }) {
       ${foot ? `<div class="modal-foot">${foot}</div>` : ''}
     </div>`;
   root.appendChild(mask);
+  localize(mask);
   const close = () => mask.remove();
   mask.addEventListener('click', (event) => {
     if (event.target === mask || event.target.closest('[data-close]')) close();
@@ -364,9 +930,16 @@ const NAV = [
 /* ============================================================ 主题 & 导航 */
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
-  $('#theme-ico').innerHTML = theme === 'dark' ? ICONS.moon : ICONS.sun;
-  $('#theme-label').textContent = theme === 'dark' ? '深色' : '浅色';
+  const ico = $('#theme-ico');
+  if (ico) ico.innerHTML = theme === 'dark' ? ICONS.moon : ICONS.sun;
+  renderThemeLabel();
   localStorage.setItem('minimind-pro-theme', theme);
+}
+
+function renderThemeLabel() {
+  const el = $('#theme-label');
+  if (!el) return;
+  el.textContent = translateText(document.documentElement.dataset.theme === 'dark' ? '深色' : '浅色');
 }
 
 function renderNav() {
@@ -389,6 +962,7 @@ function navigate(view) {
   $('#page-sub').textContent = meta.sub;
   renderNav();
   renderView();
+  localize();
   if (location.hash !== `#/${view}`) history.replaceState(null, '', `#/${view}`);
   $('.view').scrollTop = 0;
 }
@@ -400,6 +974,7 @@ function renderView() {
   host.innerHTML = `<div class="view-inner">${views[S.view] ? views[S.view]() : ''}</div>`;
   if (binders[S.view]) binders[S.view]();
   updateGlobalChips();
+  localize(host);
 }
 
 const views = {};
@@ -501,7 +1076,7 @@ views.dashboard = () => {
           <span class="model-ico">${ICONS.models}</span>
           <div class="model-main">
             <div class="model-name">${esc(item.name)}</div>
-            <div class="model-meta">${esc(item.tag_label)} · ${fmt.size(item.size)} · ${fmt.date(item.mtime)}</div>
+            <div class="model-meta">${esc(tx(item.tag_label))} · ${fmt.size(item.size)} · ${fmt.date(item.mtime)}</div>
           </div>
           <button class="btn btn-ghost btn-sm" data-act="download-artifact" data-rel="${esc(item.rel)}" data-name="${esc(item.name)}">${ICONS.download}<span>下载</span></button>
         </div>`).join('')}</div>` : `<div class="empty"><div class="empty-ico">${ICONS.models}</div><strong>还没有模型产物</strong><span>完成一次训练后，权重会自动出现在这里</span></div>`}
@@ -515,7 +1090,7 @@ binders.dashboard = () => {
 };
 
 function trainLabel(status) {
-  return ({ running: '训练中', success: '已完成', failed: '已失败', stopped: '已停止', stopping: '正在停止', idle: '待命中' })[status] || '待命中';
+  return translateText(({ running: '训练中', success: '已完成', failed: '已失败', stopped: '已停止', stopping: '正在停止', idle: '待命中' })[status] || '待命中');
 }
 
 /* ============================================================ 数据 */
@@ -573,8 +1148,8 @@ views.data = () => {
               ${modes.map((mode) => `
                 <div class="mode-card ${S.convMode === mode.id ? 'active' : ''}" data-act="conv-mode" data-mode="${mode.id}">
                   <span class="tick">${S.convMode === mode.id ? ICONS.check : ''}</span>
-                  <strong>${esc(mode.label)}</strong>
-                  <small>${esc(mode.desc)}</small>
+                  <strong>${esc(tx(mode.label))}</strong>
+                  <small>${esc(tx(mode.desc))}</small>
                 </div>`).join('')}
             </div>
           </div>
@@ -602,7 +1177,7 @@ function datasetItem(item) {
     <div class="dataset-item">
       <span class="dataset-ico">${ICONS.file}</span>
       <div class="dataset-main">
-        <div class="dataset-name">${esc(item.name)}<span class="badge ${tone}">${esc(item.format_label)}</span></div>
+        <div class="dataset-name">${esc(item.name)}<span class="badge ${tone}">${esc(tx(item.format_label))}</span></div>
         <div class="dataset-meta">
           <span>${fmt.num(item.records)} 条</span>
           <span>${fmt.num(item.chars)} 字符</span>
@@ -751,8 +1326,8 @@ views.train = () => {
       ${templates.map((item) => `
         <div class="task-card ${S.task === item.id ? 'active' : ''}" data-act="select-task" data-task="${item.id}">
           <div class="task-ico">${ICONS[item.id === 'pretrain' ? 'data' : item.id === 'sft' ? 'train' : item.id === 'lora' ? 'bolt' : 'spark']}</div>
-          <strong>${esc(item.label)}</strong>
-          <small>${esc(item.tagline)}</small>
+          <strong>${esc(tx(item.label))}</strong>
+          <small>${esc(tx(item.tagline))}</small>
         </div>`).join('')}
     </div>
 
@@ -760,7 +1335,7 @@ views.train = () => {
       <div>
         <div class="card">
           <div class="sec-head">
-            <div><h2>${esc(template.label)}参数</h2><p>只需关注带说明的几项，其余保持默认即可</p></div>
+            <div><h2>${esc(tx(template.label))}${lang.current === 'en' ? ' parameters' : '参数'}</h2><p>只需关注带说明的几项，其余保持默认即可</p></div>
             ${template.id !== 'lora' ? `<button class="btn btn-ghost btn-sm" data-act="apply-preset">${ICONS.bolt}<span>推荐配置</span></button>` : ''}
           </div>
           ${Object.entries(groups).filter(([, list]) => list.length).map(([group, list]) => `
@@ -812,7 +1387,7 @@ function livePanel(train) {
       <canvas id="train-chart"></canvas>
       ${metrics.length ? '' : '<div class="chart-empty">等待第一条 loss 日志…</div>'}
     </div>
-    ${train.hint ? `<div class="hint-box error mt-12" id="train-hint">${ICONS.alert}<span>${esc(train.hint)}</span></div>` : '<div id="train-hint"></div>'}
+    ${train.hint ? `<div class="hint-box error mt-12" id="train-hint">${ICONS.alert}<span>${esc(tx(train.hint))}</span></div>` : '<div id="train-hint"></div>'}
     <div class="row mt-12" style="justify-content:space-between">
       <strong class="text-sm">训练日志</strong>
       <div class="row" style="gap:6px">
@@ -825,19 +1400,21 @@ function livePanel(train) {
 
 function paramField(p, params) {
   const value = params[p.key] != null ? params[p.key] : p.default;
-  const label = `<label title="${esc(p.help || '')}"><span>${esc(p.label)}</span>${p.help ? `<span class="faint text-xs">?</span>` : ''}</label>`;
-  const hint = p.help ? `<span class="hint">${esc(p.help)}</span>` : '';
+  const labelText = tx(p.label);
+  const helpText = tx(p.help || '');
+  const label = `<label title="${esc(helpText)}"><span>${esc(labelText)}</span>${p.help ? `<span class="faint text-xs">?</span>` : ''}</label>`;
+  const hint = p.help ? `<span class="hint">${esc(helpText)}</span>` : '';
   const full = p.type === 'dataset' || p.key === 'from_weight' ? ' full' : '';
   if (p.type === 'bool') {
     return `<div class="field${full}"><div class="switch-row" style="padding:6px 0;border:0">
-      <div class="switch-text"><strong>${esc(p.label)}</strong>${p.help ? `<small>${esc(p.help)}</small>` : ''}</div>
+      <div class="switch-text"><strong>${esc(labelText)}</strong>${p.help ? `<small>${esc(helpText)}</small>` : ''}</div>
       <label class="switch"><input type="checkbox" data-param="${p.key}" data-type="bool" ${value ? 'checked' : ''}/><span></span></label>
     </div></div>`;
   }
   if (p.type === 'choice') {
     return `<div class="field${full}">${label}
       <select class="select" data-param="${p.key}" data-type="choice">
-        ${(p.options || []).map((opt) => `<option value="${esc(opt.value)}" ${String(opt.value) === String(value) ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}
+        ${(p.options || []).map((opt) => `<option value="${esc(opt.value)}" ${String(opt.value) === String(value) ? 'selected' : ''}>${esc(tx(opt.label))}</option>`).join('')}
       </select>${hint}</div>`;
   }
   if (p.type === 'dataset') {
@@ -998,7 +1575,7 @@ function applyTrainSnapshot(train, artifacts) {
 
   const hintBox = $('#train-hint');
   if (hintBox) {
-    hintBox.innerHTML = train.hint ? `<div class="hint-box error">${ICONS.alert}<span>${esc(train.hint)}</span></div>` : '';
+    hintBox.innerHTML = train.hint ? `<div class="hint-box error">${ICONS.alert}<span>${esc(tx(train.hint))}</span></div>` : '';
   }
   updateGlobalChips();
 
@@ -1042,7 +1619,7 @@ views.models = () => {
           <span class="model-ico">${ICONS.models}</span>
           <div class="model-main">
             <div class="model-name">${esc(item.name)} ${item.hidden_size ? `<span class="badge blue">${item.hidden_size} 维</span>` : ''}</div>
-            <div class="model-meta">${esc(item.group)} · ${esc(item.tag_label)} · ${fmt.size(item.size)} · ${fmt.date(item.mtime)}</div>
+            <div class="model-meta">${esc(tx(item.group))} · ${esc(tx(item.tag_label))} · ${fmt.size(item.size)} · ${fmt.date(item.mtime)}</div>
           </div>
           <div class="row" style="gap:6px">
             <button class="btn btn-ghost btn-sm" data-act="chat-with" data-rel="${esc(item.rel)}">${ICONS.chat}<span>对话</span></button>
@@ -1094,6 +1671,7 @@ views.chat = () => {
           <div class="text-xs muted" id="chat-status">${status.ready ? `已加载 · ${esc(status.device || '')}` : status.loading ? '正在加载模型…' : '未加载'}</div>
           ${torchOk ? '' : `<div class="hint-box error">${ICONS.alert}<span>检测不到 PyTorch，请先到「设置 → 训练环境」安装依赖，否则无法加载模型。</span></div>`}
           ${artifacts.length ? '' : `<div class="hint-box info">${ICONS.info}<span>还没有可用的权重，先完成一次训练吧。</span></div>`}
+          <div class="hint-box info">${ICONS.info}<span>界面语言只影响按钮、菜单等界面文字，不会改变模型回答的语言；模型回答的语言由训练数据的语言决定。</span></div>
         </div>
       </div>
       <div class="card chat-main">
@@ -1165,7 +1743,7 @@ function startChatPolling() {
 function handleChatEvents(data) {
   const statusEl = $('#chat-status');
   if (statusEl) {
-    statusEl.textContent = data.ready ? `已加载 · ${data.device || ''}` : data.loading ? '正在加载模型…' : (data.error ? `加载失败：${data.error}` : '未加载');
+    statusEl.textContent = tx(data.ready ? `已加载 · ${data.device || ''}` : data.loading ? '正在加载模型…' : (data.error ? `加载失败：${data.error}` : '未加载'));
   }
   (data.events || []).forEach((event) => {
     S.chat.eventSeq = Math.max(S.chat.eventSeq, event.seq);
@@ -1266,7 +1844,7 @@ views.settings = () => {
           <button class="btn btn-ghost" data-act="clone-kernel">${ICONS.download}<span>一键获取内核</span></button>
           <button class="btn btn-ghost" data-act="open-target" data-target="${esc(boot.minimind.root || 'workspace')}">${ICONS.external}<span>打开目录</span></button>
         </div>
-        <div class="hint-box info mt-12">${ICONS.info}<span>内核检测结果：${boot.minimind.valid ? '训练脚本齐全' : '缺少训练脚本，请重新指定目录'}${boot.minimind.has_tokenizer ? ' · 分词器已就绪' : ''}</span></div>
+        <div class="hint-box info mt-12">${ICONS.info}<span>${lang.current === 'en' ? 'Kernel check: ' : '内核检测结果：'}${tx(boot.minimind.valid ? '训练脚本齐全' : '缺少训练脚本，请重新指定目录')}${boot.minimind.has_tokenizer ? tx('· 分词器已就绪') : ''}</span></div>
       </div>
 
       <div class="card">
@@ -1361,15 +1939,77 @@ views.settings = () => {
     </div>
 
     <div class="card mt-16">
+      <div class="sec-head">
+        <div><h2>界面</h2><p>选择你喜欢的界面外观，之后随时可以改</p></div>
+        <button class="btn btn-ghost btn-sm" data-act="replay-onboard">${ICONS.spark}<span>重新运行新手引导</span></button>
+      </div>
+      <div class="setting-row">
+        <div class="setting-text"><strong>界面风格</strong><small>炫酷：渐变光效、动态背景；简洁：纯色、安静、无动画</small></div>
+        <div class="setting-body">
+          <div class="seg">
+            <button class="seg-item ${currentStyle() === 'fancy' ? 'active' : ''}" data-act="pick-style" data-style="fancy">炫酷</button>
+            <button class="seg-item ${currentStyle() === 'simple' ? 'active' : ''}" data-act="pick-style" data-style="simple">简洁</button>
+          </div>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div class="setting-text"><strong>界面语言</strong><small>只影响按钮、菜单等界面文字</small></div>
+        <div class="setting-body">
+          <div class="seg">
+            <button class="seg-item ${lang.current === 'zh' ? 'active' : ''}" data-act="pick-lang" data-lang="zh">中文</button>
+            <button class="seg-item ${lang.current === 'en' ? 'active' : ''}" data-act="pick-lang" data-lang="en">English</button>
+          </div>
+        </div>
+      </div>
+      <div class="hint-box info mt-12">${ICONS.info}<span>界面语言只影响按钮、菜单等界面文字，不会改变模型回答的语言；模型回答的语言由训练数据的语言决定。</span></div>
+    </div>
+
+    <div class="card mt-16">
+      <div class="sec-head">
+        <div><h2>训练文件格式</h2><p>训练前先看格式：不同任务读取不同的 JSONL 文件，示例可直接生成</p></div>
+        <button class="btn btn-ghost btn-sm" data-act="open-target" data-target="datasets">${ICONS.folder}<span>打开数据集目录</span></button>
+      </div>
+      <div class="format-list">${(boot.data_formats || []).map(formatItem).join('')}</div>
+      <p class="text-xs muted mt-12">提示：预训练读取 {"text": ...}，全参 SFT / LoRA 读取 {"conversations": ...}，DPO 读取 {"chosen": ..., "rejected": ...}。所有格式都可以从 TXT 自动转换得到。</p>
+    </div>
+
+    <div class="card mt-16">
       <div class="sec-head"><div><h2>关于</h2><p>MiniMind Pro 让训练 MiniMind 不必再记命令</p></div></div>
       <div class="about-list">
         <div class="row"><span>版本</span><span class="mono text-xs">${esc(boot.app.version)}</span></div>
         <div class="row"><span>运行平台</span><span class="mono text-xs">${esc(boot.app.os_name)}${boot.app.android ? ' · Android' : ''}</span></div>
         <div class="row"><span>界面主题</span><span class="text-xs">${document.documentElement.dataset.theme === 'dark' ? '深色' : '浅色'}</span></div>
+        <div class="row"><span>界面语言</span><span class="text-xs">${lang.current === 'en' ? 'English' : '中文'}</span></div>
         <div class="row"><span>开源地址</span><span class="text-xs">github.com/lcz-ok/minimind-pro</span></div>
       </div>
     </div>`;
 };
+
+function formatItem(f) {
+  const fields = (f.fields || []).map((fld) => `
+    <span class="format-field ${fld.required ? 'req' : ''}">
+      <b class="mono">${esc(fld.name)}</b>
+      <em>${esc(lang.current === 'en' ? (fld.desc_en || '') : (fld.desc_zh || ''))}</em>
+    </span>`).join('');
+  const taskLabel = lang.current === 'en' ? 'Task: ' : '对应任务：';
+  const fileLabel = lang.current === 'en' ? 'default file' : '默认文件';
+  return `
+    <div class="format-item">
+      <div class="format-head">
+        <div class="format-title">
+          <span class="format-ico">${ICONS.file}</span>
+          <div>
+            <strong>${esc(L(f, 'name'))}</strong>
+            <div class="format-task">${taskLabel}${esc(L(f, 'task'))} · ${fileLabel} <b class="mono">${esc(f.file)}</b></div>
+          </div>
+        </div>
+        <button class="btn btn-ghost btn-sm" data-act="make-sample" data-kind="${esc(f.id)}">${ICONS.plus}<span>生成示例文件</span></button>
+      </div>
+      <p class="format-desc">${esc(L(f, 'desc'))}</p>
+      <div class="format-fields">${fields}</div>
+      <div class="preview-block format-example">${esc(f.example)}</div>
+    </div>`;
+}
 
 binders.settings = () => {
   const lanToggle = $('#lan-toggle');
@@ -1431,12 +2071,13 @@ function updateGlobalChips() {
   const pillText = $('#engine-pill-text');
   if (kernelChip) {
     kernelChip.className = `chip ${boot.minimind && boot.minimind.valid ? 'ok' : 'bad'}`;
-    kernelChip.textContent = boot.minimind && boot.minimind.valid ? '内核就绪' : '内核缺失';
+    kernelChip.textContent = translateText(boot.minimind && boot.minimind.valid ? '内核就绪' : '内核缺失');
   }
   if (deviceChip) {
     const env = S.env || {};
     deviceChip.className = 'chip';
-    deviceChip.textContent = env.cuda ? `GPU · ${env.cuda_name || 'CUDA'}` : env.mps ? 'Apple MPS' : env.ok ? 'CPU 训练' : '检测设备中';
+    deviceChip.textContent = env.cuda ? `GPU · ${env.cuda_name || 'CUDA'}`
+      : env.mps ? 'Apple MPS' : translateText(env.ok ? 'CPU 训练' : '检测设备中');
   }
   const status = (S.boot.train || {}).status;
   if (runChip) {
@@ -1445,7 +2086,7 @@ function updateGlobalChips() {
   if (pill && pillText) {
     const ready = boot.minimind && boot.minimind.valid;
     pill.classList.toggle('warn', !ready);
-    pillText.textContent = ready ? '引擎就绪' : '等待配置内核';
+    pillText.textContent = translateText(ready ? '引擎就绪' : '等待配置内核');
   }
 }
 
@@ -1549,7 +2190,7 @@ const ACTIONS = {
   'toggle-autoscroll': () => {
     autoScroll = !autoScroll;
     const label = $('#autoscroll-label');
-    if (label) label.textContent = `自动滚动：${autoScroll ? '开' : '关'}`;
+    if (label) label.textContent = translateText(`自动滚动：${autoScroll ? '开' : '关'}`);
   },
   'refresh-artifacts': async () => {
     try {
@@ -1626,7 +2267,54 @@ const ACTIONS = {
     });
   },
   copy: (el) => copyText(el.dataset.text),
+  'pick-style': (el) => {
+    applyStyle(el.dataset.style, true);
+    persistUiSettings({ ui_style: currentStyle() });
+    if ($('#onboard')) renderOnboarding();
+    else renderView();
+  },
+  'pick-lang': (el) => {
+    const next = el.dataset.lang;
+    if ($('#onboard')) { setLang(next, { preview: true }); return; }
+    setLang(next);
+    persistUiSettings({ ui_lang: lang.current });
+  },
+  'make-sample': async (el) => {
+    try {
+      const res = await apiPost('/api/datasets/sample', { kind: el.dataset.kind });
+      toast(`已生成 ${res.name}（${fmt.num(res.records)} 条）`, 'ok', 4200);
+      await refreshBoot(['datasets']);
+      renderView();
+    } catch (err) { toast(err.message, 'err'); }
+  },
+  'replay-onboard': () => {
+    localStorage.removeItem(ONBOARD_KEY);
+    showOnboarding();
+  },
+  'finish-onboard': async () => {
+    localStorage.setItem(ONBOARD_KEY, '1');
+    localStorage.setItem(STYLE_KEY, currentStyle());
+    localStorage.setItem(LANG_KEY, lang.current);
+    hideOnboarding();
+    const meta = NAV.find((item) => item.id === S.view) || NAV[0];
+    $('#page-title').textContent = meta.label;
+    $('#page-sub').textContent = meta.sub;
+    renderNav();
+    renderThemeLabel();
+    if (S.boot) renderView();
+    updateGlobalChips();
+    localize();
+    await persistUiSettings({ ui_style: currentStyle(), ui_lang: lang.current });
+    toast('界面偏好已保存');
+  },
 };
+
+async function persistUiSettings(patch) {
+  try {
+    const res = await apiPost('/api/settings', { settings: patch });
+    if (S.boot && res.settings) S.boot.settings = res.settings;
+  } catch { /* 离线时只记在本地 */ }
+}
 
 document.addEventListener('click', (event) => {
   const target = event.target.closest('[data-act]');
@@ -1726,22 +2414,103 @@ window.addEventListener('resize', () => {
   }
 });
 
+/* ============================================================ 新手引导 */
+function showOnboarding() {
+  if ($('#onboard')) return;
+  const host = document.createElement('div');
+  host.id = 'onboard';
+  host.className = 'onboard';
+  document.body.appendChild(host);
+  renderOnboarding();
+}
+
+function hideOnboarding() {
+  const host = $('#onboard');
+  if (host) host.remove();
+}
+
+function renderOnboarding() {
+  const host = $('#onboard');
+  if (!host) return;
+  const style = currentStyle();
+  host.innerHTML = `
+    <div class="onboard-card">
+      <div class="onboard-head">
+        <div class="brand-mark"><span></span></div>
+        <div>
+          <div class="onboard-title">欢迎使用 MiniMind <em>Pro</em> 2.0</div>
+          <p class="onboard-sub">先选一下界面长什么样、说什么语言，之后在「设置 → 界面」里随时可以改。</p>
+        </div>
+      </div>
+
+      <div class="onboard-section">
+        <h3>界面风格</h3>
+        <div class="onboard-options">
+          <button class="onboard-opt ${style === 'fancy' ? 'active' : ''}" data-act="pick-style" data-style="fancy">
+            <span class="opt-preview fancy"><i></i><i></i><i></i></span>
+            <strong>炫酷</strong>
+            <small>渐变光效、动态背景</small>
+          </button>
+          <button class="onboard-opt ${style === 'simple' ? 'active' : ''}" data-act="pick-style" data-style="simple">
+            <span class="opt-preview simple"><i></i><i></i><i></i></span>
+            <strong>简洁</strong>
+            <small>纯色、安静、无动画</small>
+          </button>
+        </div>
+      </div>
+
+      <div class="onboard-section">
+        <h3>界面语言</h3>
+        <div class="onboard-options narrow">
+          <button class="onboard-opt ${lang.current === 'zh' ? 'active' : ''}" data-act="pick-lang" data-lang="zh">
+            <strong>中文</strong><small>Simplified Chinese</small>
+          </button>
+          <button class="onboard-opt ${lang.current === 'en' ? 'active' : ''}" data-act="pick-lang" data-lang="en">
+            <strong>English</strong><small>English UI</small>
+          </button>
+        </div>
+      </div>
+
+      <div class="hint-box info mt-12">${ICONS.info}<span>界面语言只影响按钮、菜单等界面文字，不会改变模型回答的语言；模型回答的语言由训练数据的语言决定。</span></div>
+      <button class="btn btn-block onboard-go" data-act="finish-onboard">开始使用</button>
+    </div>`;
+  localize(host);
+}
+
 async function boot() {
   loadConnection();
+  const savedLang = localStorage.getItem(LANG_KEY);
+  lang.current = savedLang === 'en' || savedLang === 'zh'
+    ? savedLang
+    : ((navigator.language || '').toLowerCase().startsWith('en') ? 'en' : 'zh');
+  document.documentElement.lang = lang.current === 'en' ? 'en' : 'zh-CN';
+  applyStyle(localStorage.getItem(STYLE_KEY) || 'fancy');
   applyTheme(localStorage.getItem('minimind-pro-theme') || 'dark');
+  localize();
   if ((isNativeApp() || location.protocol === 'file:') && !conn.base) {
     showConnectScreen();
     return;
   }
   try {
     await refreshBoot();
+    if (!savedLang && S.boot.settings && (S.boot.settings.ui_lang === 'en' || S.boot.settings.ui_lang === 'zh')) {
+      lang.current = S.boot.settings.ui_lang;
+      document.documentElement.lang = lang.current === 'en' ? 'en' : 'zh-CN';
+    }
+    if (!localStorage.getItem(STYLE_KEY) && S.boot.settings && S.boot.settings.ui_style) {
+      applyStyle(S.boot.settings.ui_style);
+    }
     $('#boot').classList.add('done');
     $('#app').classList.remove('hidden');
-    setTimeout(() => $('#boot').remove(), 500);
+    setTimeout(() => {
+      const bootEl = $('#boot');
+      if (bootEl) bootEl.remove();
+    }, 500);
     renderNav();
     const initial = location.hash.replace('#/', '') || 'dashboard';
     navigate(NAV.some((item) => item.id === initial) ? initial : 'dashboard');
     refreshEnv();
+    if (!localStorage.getItem(ONBOARD_KEY)) showOnboarding();
   } catch (err) {
     showConnectScreen(err.message);
   }
@@ -1781,6 +2550,7 @@ function showConnectScreen(message) {
       toast('地址格式不正确', 'err');
     }
   });
+  localize();
 }
 
 boot();

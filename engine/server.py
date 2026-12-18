@@ -183,6 +183,7 @@ class Handler(BaseHTTPRequestHandler):
                 "train": trainer.MANAGER.snapshot(0),
                 "jobs": jobs.listing(),
                 "convert_modes": datasets.CONVERT_MODES,
+                "data_formats": datasets.DATA_FORMATS,
                 "package_sets": envcheck.PACKAGE_SETS,
                 "torch_index": envcheck.TORCH_INDEX,
                 "model_presets": trainer.MODEL_PRESETS,
@@ -301,6 +302,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/datasets/delete":
             body = self._json_body()
             return {"deleted": datasets.delete(body.get("name") or "")}
+        if path == "/api/datasets/sample":
+            body = self._json_body()
+            return datasets.write_sample(body.get("kind") or "pretrain")
         if path == "/api/train/start":
             body = self._json_body()
             cfg = config.load()

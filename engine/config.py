@@ -15,6 +15,8 @@ DEFAULTS = {
     "lan_enabled": False,
     "lan_token": "",
     "theme": "dark",
+    "ui_style": "fancy",
+    "ui_lang": "",
     "pip_index": "",
     "device": "",
     "auto_scroll_log": True,
