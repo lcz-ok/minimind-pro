@@ -798,6 +798,7 @@ async function copyText(text) {
 const CONN_KEY = 'minimind-pro-connection';
 const conn = { base: '', token: '' };
 let apiDown = false;
+let pendingConnect = false;
 
 function loadConnection() {
   try {
@@ -2314,7 +2315,12 @@ const ACTIONS = {
     localize();
     await persistUiSettings({ ui_style: currentStyle(), ui_lang: lang.current });
     toast('界面偏好已保存');
-    maybeShowKeepAliveGuide(250);
+    if (pendingConnect) {
+      showConnectScreen();
+      maybeShowKeepAliveGuide(500);
+    } else {
+      maybeShowKeepAliveGuide(250);
+    }
   },
   'keepalive-guide': () => showKeepAliveGuide(),
   'keepalive-battery': () => runKeepAliveAction('requestBatteryOptimization'),
@@ -2694,8 +2700,19 @@ async function boot() {
   applyTheme(localStorage.getItem('minimind-pro-theme') || 'dark');
   localize();
   if ((isNativeApp() || location.protocol === 'file:') && !conn.base) {
-    showConnectScreen();
-    maybeShowKeepAliveGuide();
+    // 手机端先让用户选界面风格与语言，再进入连接 / 本机训练页
+    pendingConnect = true;
+    $('#boot').classList.add('done');
+    $('#app').classList.remove('hidden');
+    $('#view').innerHTML = '<div class="view-inner"></div>';
+    $('#nav').innerHTML = '';
+    $('#mobile-nav').innerHTML = '';
+    if (!localStorage.getItem(ONBOARD_KEY)) {
+      showOnboarding();
+    } else {
+      showConnectScreen();
+      maybeShowKeepAliveGuide(700);
+    }
     return;
   }
   try {
