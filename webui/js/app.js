@@ -2326,7 +2326,25 @@ const ACTIONS = {
   'keepalive-battery': () => runKeepAliveAction('requestBatteryOptimization'),
   'keepalive-autostart': () => runKeepAliveAction('openAutoStart'),
   'keepalive-app-settings': () => runKeepAliveAction('openAppSettings'),
+  'probe-local': () => refreshLocalEngineStatus(),
+  'enter-local': () => enterLocalMode(),
+  'copy-termux': () => copyText(($('#termux-cmd') || {}).textContent || ''),
+  'termux-fdroid': () => openExternalUrl('https://f-droid.org/packages/com.termux/'),
+  'termux-github': () => openExternalUrl('https://github.com/termux/termux-app/releases'),
+  'lite-train': () => liteTrain(),
+  'lite-generate': () => liteGenerate(),
 };
+
+async function openExternalUrl(url) {
+  const plugin = keepAlivePlugin();
+  try {
+    if (plugin && plugin.openExternal) {
+      await plugin.openExternal({ url });
+      return;
+    }
+  } catch { /* 回退到浏览器 */ }
+  window.open(url, '_blank', 'noopener');
+}
 
 async function persistUiSettings(patch) {
   try {
@@ -2745,37 +2763,281 @@ function showConnectScreen(message) {
   $('#boot').classList.add('done');
   const app = $('#app');
   app.classList.remove('hidden');
-  $('#page-title').textContent = '连接训练引擎';
-  $('#page-sub').textContent = '手机版需要先连接运行训练引擎的电脑';
+  $('#page-title').textContent = bilingual('开始使用', 'Get started');
+  $('#page-sub').textContent = bilingual('手机可以本机训练，也可以连接电脑', 'Train on this phone, or connect to a PC');
+  ['#chip-kernel', '#chip-device', '#chip-run'].forEach((id) => {
+    const el = $(id);
+    if (el) el.classList.add('hidden');
+  });
+  const pill = $('#engine-pill');
+  const pillText = $('#engine-pill-text');
+  if (pill) pill.classList.add('warn');
+  if (pillText) pillText.textContent = bilingual('等待连接引擎', 'Waiting for engine');
   $('#nav').innerHTML = '';
   $('#mobile-nav').innerHTML = '';
   $('#view').innerHTML = `
-    <div class="view-inner connect-wrap">
-      <div class="card connect-card">
-        <div class="brand-mark" style="width:52px;height:52px"><span></span></div>
-        <h2>连接 MiniMind Pro 引擎</h2>
-        <p>${message ? esc(message) : '在电脑上打开应用 → 设置 → 手机连接，复制带令牌的地址填到下面。'}</p>
+    <div class="view-inner mode-wrap">
+      <div class="mode-hero">
+        <div class="brand-mark" style="width:46px;height:46px"><span></span></div>
+        <div>
+          <h2>${bilingual('选择训练方式', 'Choose how to train')}</h2>
+          <p>${bilingual('手机可以先在本机训练，不需要电脑；也可以连接电脑使用独显。',
+            'Train directly on this phone without a PC, or connect to a PC with a GPU.')}</p>
+        </div>
+      </div>
+
+      <div class="card mode-card">
+        <div class="sec-head">
+          <div><h2>${bilingual('本机训练（推荐）', 'Train on this phone')}</h2>
+            <p>${bilingual('用手机内存与存储运行完整训练引擎，数据不离开手机', 'Run the full engine on phone memory and storage — data never leaves the device')}</p></div>
+          <span class="badge" id="local-badge">${bilingual('检测中', 'Checking')}</span>
+        </div>
+        <div class="mode-status" id="local-status">${bilingual('正在检测本机引擎…', 'Looking for a local engine…')}</div>
+        <div class="mode-termux" id="termux-state"></div>
+        <div class="row mt-12">
+          <button class="btn" id="btn-local-enter" data-act="enter-local" disabled>${ICONS.play}<span>${bilingual('进入本机训练', 'Start local training')}</span></button>
+          <button class="btn btn-ghost" data-act="probe-local">${ICONS.refresh}<span>${bilingual('重新检测', 'Check again')}</span></button>
+        </div>
+        <div class="mode-block mt-16">
+          <strong>${bilingual('没有本机引擎？安装 Termux 即可', 'No local engine? Install Termux')}</strong>
+          <p>${bilingual('Termux 是免费终端应用，装好后运行下面三条命令，引擎会在手机本地启动；之后回到这里点「进入本机训练」。',
+            'Termux is a free terminal app. Run the three commands below to start the engine on your phone, then come back and tap “Start local training”.')}</p>
+          <div class="preview-block mono" id="termux-cmd">pkg install -y git
+cd ~
+git clone --depth 1 https://github.com/lcz-ok/minimind-pro.git
+bash minimind-pro/scripts/termux_bootstrap.sh</div>
+          <div class="row mt-8">
+            <button class="btn btn-ghost btn-sm" data-act="copy-termux">${ICONS.copy}<span>${bilingual('复制命令', 'Copy commands')}</span></button>
+            <button class="btn btn-ghost btn-sm" data-act="termux-fdroid">${ICONS.download}<span>Termux · F-Droid</span></button>
+            <button class="btn btn-ghost btn-sm" data-act="termux-github">${ICONS.download}<span>Termux · GitHub</span></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card mode-card">
+        <div class="sec-head">
+          <div><h2>${bilingual('轻量本机训练（无需 Termux）', 'Quick in-app training (no Termux)')}</h2>
+            <p>${bilingual('直接在应用内用手机内存训练一个迷你语言模型，适合先熟悉流程', 'Train a tiny language model inside the app using phone memory — great for a first run')}</p></div>
+        </div>
         <div class="field">
-          <label>引擎地址（含令牌）</label>
+          <label>${bilingual('训练文本', 'Training text')}</label>
+          <textarea class="input" id="lite-text" rows="5" placeholder="${bilingual('粘贴一段中文或英文文本，至少 40 个字符', 'Paste some text — at least 40 characters')}">${bilingual('人工智能正在改变我们的工作方式。语言模型通过学习大量文本，逐渐掌握词语之间的搭配规律。训练不是一次完成的，需要反复调整数据与参数。', 'Artificial intelligence is changing how we work. A language model learns the patterns between words from lots of text. Training is iterative: adjust data and parameters, then look at the loss again.')}</textarea>
+        </div>
+        <div class="row mt-8">
+          <button class="btn" data-act="lite-train">${ICONS.bolt}<span>${bilingual('开始训练', 'Train')}</span></button>
+          <button class="btn btn-ghost" data-act="lite-generate">${ICONS.spark}<span>${bilingual('生成文本', 'Generate')}</span></button>
+          <span class="text-xs muted" id="lite-status">${bilingual('模型只保存在本次会话内存中', 'The model stays in memory for this session')}</span>
+        </div>
+        <canvas id="lite-chart" class="lite-chart"></canvas>
+        <div class="preview-block" id="lite-out">${bilingual('训练完成后点「生成文本」，这里会显示模型续写的内容。', 'After training, tap Generate to see what the model writes.')}</div>
+      </div>
+
+      <div class="card mode-card">
+        <div class="sec-head">
+          <div><h2>${bilingual('连接电脑', 'Connect to a PC')}</h2>
+            <p>${bilingual('用独显训练时，把电脑上的地址填到这里', 'For GPU training, paste the address shown on your PC')}</p></div>
+        </div>
+        <p class="text-xs muted">${message ? esc(message) : bilingual('在电脑上打开应用 → 设置 → 手机连接，复制带令牌的地址。', 'On the PC: Settings → Phone link, then copy the address with token.')}</p>
+        <div class="field">
+          <label>${bilingual('引擎地址（含令牌）', 'Engine address (with token)')}</label>
           <input class="input" id="connect-url" placeholder="http://192.168.1.10:8686/?token=xxxx" />
         </div>
-        <button class="btn btn-block mt-16" id="connect-btn">${ICONS.link}<span>连接</span></button>
-        <p class="text-xs faint mt-12">手机想脱离电脑独立训练？在手机安装 Termux 并运行仓库中的 scripts/termux_bootstrap.sh，然后在地址里填 http://127.0.0.1:8686 即可。</p>
+        <button class="btn btn-block mt-12" id="connect-btn">${ICONS.link}<span>${bilingual('连接电脑', 'Connect')}</span></button>
       </div>
     </div>`;
-  $('#connect-btn').addEventListener('click', async () => {
-    const raw = $('#connect-url').value.trim();
-    if (!raw) return;
-    try {
-      const url = new URL(raw.includes('://') ? raw : `http://${raw}`);
-      const token = url.searchParams.get('token') || '';
-      saveConnection(url.origin, token);
-      location.reload();
-    } catch {
-      toast('地址格式不正确', 'err');
-    }
-  });
+  bindConnectScreen();
   localize();
+}
+
+function bindConnectScreen() {
+  const connectBtn = $('#connect-btn');
+  if (connectBtn) {
+    connectBtn.addEventListener('click', async () => {
+      const raw = $('#connect-url').value.trim();
+      if (!raw) return;
+      try {
+        const url = new URL(raw.includes('://') ? raw : `http://${raw}`);
+        const token = url.searchParams.get('token') || '';
+        saveConnection(url.origin, token);
+        location.reload();
+      } catch {
+        toast('地址格式不正确', 'err');
+      }
+    });
+  }
+  refreshLocalEngineStatus();
+}
+
+/* ============================================================ 本机训练 */
+let localEngineUrl = '';
+let localProbeSeq = 0;
+
+async function probeLocalEngine(timeout = 1800) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    const res = await fetch(`http://127.0.0.1:8686/api/health`, { signal: controller.signal, cache: 'no-store' });
+    if (!res.ok) return '';
+    const data = await res.json();
+    return data && data.ok ? 'http://127.0.0.1:8686' : '';
+  } catch {
+    return '';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function detectTermux() {
+  const plugin = keepAlivePlugin();
+  if (!plugin || !plugin.hasTermux) return null;
+  try {
+    const res = await plugin.hasTermux();
+    return !!res.installed;
+  } catch {
+    return null;
+  }
+}
+
+async function refreshLocalEngineStatus() {
+  const el = $('#local-status');
+  const badge = $('#local-badge');
+  const termuxState = $('#termux-state');
+  const enter = $('#btn-local-enter');
+  if (!el) return;
+  const seq = ++localProbeSeq;
+  el.className = 'mode-status';
+  el.textContent = bilingual('正在检测本机引擎…', 'Looking for a local engine…');
+  const url = await probeLocalEngine();
+  const termux = await detectTermux();
+  if (seq !== localProbeSeq) return;
+  localEngineUrl = url;
+  if (url) {
+    el.className = 'mode-status ok';
+    el.textContent = bilingual('已检测到本机引擎，可以直接开始训练', 'Local engine detected — ready to train');
+    if (badge) { badge.className = 'badge accent'; badge.textContent = bilingual('已就绪', 'Ready'); }
+    if (enter) enter.disabled = false;
+  } else {
+    el.className = 'mode-status warn';
+    el.textContent = bilingual('暂未检测到本机引擎', 'No local engine detected yet');
+    if (badge) { badge.className = 'badge warn'; badge.textContent = bilingual('未启动', 'Not running'); }
+    if (enter) enter.disabled = true;
+  }
+  if (termuxState) {
+    if (termux === true) {
+      termuxState.textContent = bilingual('已检测到 Termux：启动引擎后点「重新检测」即可。',
+        'Termux is installed. Start the engine, then tap “Check again”.');
+      termuxState.className = 'mode-termux ok';
+    } else if (termux === false) {
+      termuxState.textContent = bilingual('未检测到 Termux，可先下载安装；也可以直接使用下面的轻量本机训练。',
+        'Termux not found. Install it below, or use the quick in-app training instead.');
+      termuxState.className = 'mode-termux warn';
+    } else {
+      termuxState.textContent = '';
+      termuxState.className = 'mode-termux';
+    }
+  }
+}
+
+function enterLocalMode() {
+  if (!localEngineUrl) {
+    toast(bilingual('还没有检测到本机引擎，请先按提示启动。', 'No local engine yet — follow the steps above.'), 'err');
+    return;
+  }
+  saveConnection(localEngineUrl, '');
+  location.reload();
+}
+
+/* 应用内轻量训练：字符级二元语言模型，纯前端 + 手机内存 */
+const lite = { training: false, loss: [], chars: [], W: null };
+
+function liteTrain() {
+  if (lite.training) return;
+  const input = $('#lite-text');
+  const text = input ? input.value : '';
+  if (text.length < 40) {
+    toast(bilingual('文本太短，至少 40 个字符', 'Text is too short — at least 40 characters'), 'err');
+    return;
+  }
+  const freq = new Map();
+  for (const ch of text) freq.set(ch, (freq.get(ch) || 0) + 1);
+  const chars = [...freq.entries()].sort((a, b) => b[1] - a[1]).slice(0, 160).map((item) => item[0]);
+  const index = new Map(chars.map((ch, i) => [ch, i]));
+  const charsArr = Array.from(text);
+  const pairs = [];
+  for (let i = 0; i < charsArr.length - 1; i += 1) {
+    const a = index.get(charsArr[i]);
+    const b = index.get(charsArr[i + 1]);
+    if (a != null && b != null) pairs.push([a, b]);
+  }
+  if (pairs.length < 8) {
+    toast(bilingual('有效字符太少，换一段更长的文本试试', 'Not enough usable characters — try a longer text'), 'err');
+    return;
+  }
+  const V = chars.length;
+  const W = new Float32Array(V * V);
+  const epochs = 30;
+  const lr = 0.4;
+  lite.training = true;
+  lite.loss = [];
+  lite.chars = chars;
+  lite.W = W;
+  let epoch = 0;
+  const status = $('#lite-status');
+  const runEpoch = () => {
+    let total = 0;
+    const probs = new Float32Array(V);
+    for (const [a, b] of pairs) {
+      const base = a * V;
+      let max = -Infinity;
+      for (let j = 0; j < V; j += 1) if (W[base + j] > max) max = W[base + j];
+      let sum = 0;
+      for (let j = 0; j < V; j += 1) { const e = Math.exp(W[base + j] - max); probs[j] = e; sum += e; }
+      total += -Math.log(Math.max(probs[b] / sum, 1e-9));
+      for (let j = 0; j < V; j += 1) W[base + j] -= lr * (probs[j] / sum - (j === b ? 1 : 0));
+    }
+    epoch += 1;
+    lite.loss.push(total / pairs.length);
+    if (status) {
+      status.textContent = bilingual(`第 ${epoch}/${epochs} 轮 · loss ${(total / pairs.length).toFixed(3)}`,
+        `Epoch ${epoch}/${epochs} · loss ${(total / pairs.length).toFixed(3)}`);
+    }
+    const canvas = $('#lite-chart');
+    if (canvas) drawChart(canvas, lite.loss.map((y, i) => ({ x: i, y })));
+    if (epoch < epochs) {
+      timers.push(setTimeout(runEpoch, 0));
+    } else {
+      lite.training = false;
+      if (status) status.textContent = bilingual(`训练完成 · 词表 ${V} 个字符 · 模型在手机内存中`, `Done · vocabulary ${V} chars · model kept in phone memory`);
+      toast(bilingual('本机轻量训练完成', 'In-app training finished'));
+    }
+  };
+  runEpoch();
+}
+
+function liteGenerate() {
+  if (!lite.W || !lite.chars.length) {
+    toast(bilingual('请先完成一次轻量训练', 'Train a model first'), 'err');
+    return;
+  }
+  const V = lite.chars.length;
+  const W = lite.W;
+  let current = lite.chars[Math.floor(Math.random() * V)];
+  let out = current;
+  for (let n = 0; n < 160; n += 1) {
+    const base = lite.chars.indexOf(current) * V;
+    let max = -Infinity;
+    for (let j = 0; j < V; j += 1) if (W[base + j] > max) max = W[base + j];
+    let sum = 0;
+    const probs = new Float32Array(V);
+    for (let j = 0; j < V; j += 1) { const e = Math.exp(W[base + j] - max); probs[j] = e; sum += e; }
+    let r = Math.random() * sum;
+    let pick = 0;
+    for (let j = 0; j < V; j += 1) { r -= probs[j]; if (r <= 0) { pick = j; break; } }
+    current = lite.chars[pick];
+    out += current;
+  }
+  const box = $('#lite-out');
+  if (box) box.textContent = out;
 }
 
 boot();

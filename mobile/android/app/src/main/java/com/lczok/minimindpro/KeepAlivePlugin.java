@@ -79,6 +79,39 @@ public class KeepAlivePlugin extends Plugin {
         call.resolve(status(openAppDetails()));
     }
 
+    @PluginMethod
+    public void hasTermux(PluginCall call) {
+        boolean installed = false;
+        try {
+            getContext().getPackageManager().getPackageInfo("com.termux", 0);
+            installed = true;
+        } catch (Exception ignored) {
+            installed = false;
+        }
+        JSObject result = new JSObject();
+        result.put("installed", installed);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void openExternal(PluginCall call) {
+        String url = call.getString("url");
+        JSObject result = new JSObject();
+        boolean opened = false;
+        if (url != null && (url.startsWith("https://") || url.startsWith("http://"))) {
+            try {
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(intent);
+                opened = true;
+            } catch (ActivityNotFoundException | SecurityException ignored) {
+                opened = false;
+            }
+        }
+        result.put("opened", opened);
+        call.resolve(result);
+    }
+
     private boolean openBatterySettings() {
         try {
             getActivity().startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
