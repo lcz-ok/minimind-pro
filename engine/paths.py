@@ -3,7 +3,7 @@ import os
 import sys
 
 APP_NAME = "MiniMind Pro"
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 ENGINE_PORT = 8686
 
 
@@ -73,6 +73,9 @@ def workspace_root() -> str:
         _WORKSPACE = _android_workspace()
     else:
         base = app_dir()
+        # macOS .app 是应用包，训练文件放在 .app 所在目录，不写进包内部
+        if sys.platform == "darwin" and is_frozen() and base.endswith(".app/Contents/MacOS"):
+            base = os.path.abspath(os.path.join(base, "..", "..", ".."))
         if _writable(base):
             _WORKSPACE = base
         else:

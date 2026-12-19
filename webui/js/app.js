@@ -86,6 +86,7 @@ const fmt = {
 const LANG_KEY = 'minimind-pro-lang';
 const STYLE_KEY = 'minimind-pro-style';
 const ONBOARD_KEY = 'minimind-pro-onboarded';
+const KEEPALIVE_KEY = 'minimind-pro-keepalive-seen';
 const lang = { current: 'zh' };
 
 /* 中文 → 英文词典：界面文案全部在这里集中维护，模型输出不翻译 */
@@ -470,7 +471,6 @@ const EN = {
   '已关闭手机连接': 'Phone link disabled',
   '界面偏好已保存': 'Interface preferences saved',
   '欢迎使用 MiniMind': 'Welcome to MiniMind',
-  '欢迎使用 MiniMind Pro 2.0': 'Welcome to MiniMind Pro 2.0',
   '先选一下界面长什么样、说什么语言，之后在「设置 → 界面」里随时可以改。':
     'Choose how the interface looks and what language it speaks. You can change both in Settings → Interface.',
   '开始使用': 'Get started',
@@ -1966,6 +1966,14 @@ views.settings = () => {
 
     <div class="card mt-16">
       <div class="sec-head">
+        <div><h2>${bilingual('后台运行与保活', 'Background & keep-alive')}</h2><p>${bilingual('避免睡眠、省电策略或系统清理中断训练', 'Prevent sleep, power saving, or system cleanup from interrupting training')}</p></div>
+        <button class="btn btn-ghost btn-sm" data-act="keepalive-guide">${ICONS.bolt}<span>${bilingual('查看保活设置', 'Open keep-alive guide')}</span></button>
+      </div>
+      <p class="text-sm muted mb-0">${esc(keepAliveSummary())}</p>
+    </div>
+
+    <div class="card mt-16">
+      <div class="sec-head">
         <div><h2>训练文件格式</h2><p>训练前先看格式：不同任务读取不同的 JSONL 文件，示例可直接生成</p></div>
         <button class="btn btn-ghost btn-sm" data-act="open-target" data-target="datasets">${ICONS.folder}<span>打开数据集目录</span></button>
       </div>
@@ -2306,7 +2314,12 @@ const ACTIONS = {
     localize();
     await persistUiSettings({ ui_style: currentStyle(), ui_lang: lang.current });
     toast('界面偏好已保存');
+    maybeShowKeepAliveGuide(250);
   },
+  'keepalive-guide': () => showKeepAliveGuide(),
+  'keepalive-battery': () => runKeepAliveAction('requestBatteryOptimization'),
+  'keepalive-autostart': () => runKeepAliveAction('openAutoStart'),
+  'keepalive-app-settings': () => runKeepAliveAction('openAppSettings'),
 };
 
 async function persistUiSettings(patch) {
@@ -2414,6 +2427,199 @@ window.addEventListener('resize', () => {
   }
 });
 
+/* ============================================================ 后台运行与保活 */
+const bilingual = (zh, en) => (lang.current === 'en' ? en : zh);
+
+function keepAlivePlugin() {
+  return (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.KeepAlive) || null;
+}
+
+function keepAlivePlatform() {
+  if (isNativeApp()) {
+    const platform = window.Capacitor.getPlatform ? window.Capacitor.getPlatform() : 'android';
+    if (platform === 'android') return 'android';
+    if (platform === 'ios') return 'macos';
+  }
+  const osName = ((S.boot && S.boot.app && S.boot.app.os_name) || '').toLowerCase();
+  if (osName.includes('darwin') || osName.includes('mac')) return 'macos';
+  if (osName.includes('windows')) return 'windows';
+  if (S.boot && S.boot.app && S.boot.app.android) return 'android';
+  return 'linux';
+}
+
+function keepAliveSummary() {
+  return ({
+    android: bilingual('关闭电池优化、允许自启动，并在最近任务中锁定应用，避免锁屏后被系统停止。',
+      'Disable battery optimization, allow auto-start, and lock the app in Recents to survive screen lock.'),
+    windows: bilingual('训练前关闭自动睡眠，保持应用与训练引擎运行，笔记本建议接通电源。',
+      'Disable automatic sleep before training, keep the app and engine running, and plug in laptops.'),
+    macos: bilingual('训练前防止 Mac 自动睡眠，允许后台运行；合盖可能暂停训练。',
+      'Prevent automatic sleep and allow background activity before training; closing the lid may pause it.'),
+    linux: bilingual('训练前关闭自动挂起，保持引擎进程运行，注意合盖与休眠设置。',
+      'Disable automatic suspend, keep the engine process running, and check lid and sleep settings.'),
+  })[keepAlivePlatform()];
+}
+
+function keepAliveContent() {
+  const platform = keepAlivePlatform();
+  const native = !!keepAlivePlugin();
+  const content = {
+    android: {
+      intro: bilingual('安卓会为了省电结束后台应用。长时间训练或远程监控前，建议完成下面三项。',
+        'Android may stop background apps to save power. Check these items before long training or remote monitoring.'),
+      items: [
+        { title: bilingual('关闭电池优化', 'Disable battery optimization'),
+          desc: bilingual('允许 MiniMind Pro 忽略电池优化，减少锁屏后被系统冻结的概率。',
+            'Let MiniMind Pro ignore battery optimization to reduce the chance of being frozen after screen lock.'),
+          action: native ? 'keepalive-battery' : '', label: bilingual('打开电池设置', 'Open battery settings') },
+        { title: bilingual('允许自启动与后台运行', 'Allow auto-start and background activity'),
+          desc: bilingual('在自启动管理中允许 MiniMind Pro；使用 Termux 本机训练时，也请对 Termux 做同样设置。',
+            'Allow MiniMind Pro in auto-start management. If training locally with Termux, apply the same settings to Termux.'),
+          action: native ? 'keepalive-autostart' : '', label: bilingual('打开自启动管理', 'Open auto-start') },
+        { title: bilingual('锁定后台并关闭省电模式', 'Lock in Recents and disable power saving'),
+          desc: bilingual('在最近任务中锁定应用；训练时建议连接电源并保持屏幕常亮。',
+            'Lock the app in Recents. Keep the phone charging and the screen awake during training when possible.'),
+          action: native ? 'keepalive-app-settings' : '', label: bilingual('打开应用信息', 'Open app info') },
+      ],
+      note: bilingual('各品牌入口名称不同；按钮没有跳到对应页面时，请在系统设置中搜索“自启动”或“电池优化”。远程控制电脑训练时，持续运行的是电脑端引擎。',
+        'Names vary by manufacturer. If a button does not open the right page, search Settings for “auto-start” or “battery optimization”. For remote training, the PC engine is what must stay running.'),
+    },
+    windows: {
+      intro: bilingual('Windows 睡眠或应用退出都会中断训练，请在长时间任务前检查。',
+        'Windows sleep or quitting the app interrupts training. Check these items before a long run.'),
+      items: [
+        { title: bilingual('关闭自动睡眠', 'Disable automatic sleep'),
+          desc: bilingual('设置 → 系统 → 电源和电池 → 屏幕和睡眠；接通电源时，将“使设备进入睡眠状态”设为“从不”。',
+            'Settings → System → Power & battery → Screen and sleep. Set sleep on AC power to Never.') },
+        { title: bilingual('保持应用与引擎运行', 'Keep the app and engine running'),
+          desc: bilingual('训练期间不要关闭窗口或结束 MiniMindPro 进程；笔记本建议接通电源并使用最佳性能模式。',
+            'Do not close the window or end MiniMindPro during training. Plug in laptops and use Best performance.') },
+        { title: bilingual('允许局域网连接', 'Allow LAN connections'),
+          desc: bilingual('需要手机监控时，在 Windows 防火墙中允许专用网络访问，避免训练仍在跑但手机看不到进度。',
+            'For phone monitoring, allow private-network access in Windows Firewall so progress stays visible.') },
+      ],
+      note: bilingual('只关闭显示器不会影响训练；真正需要避免的是系统睡眠、休眠和进程退出。',
+        'Turning off the display is fine; sleep, hibernation, and process exit are what interrupt training.'),
+    },
+    macos: {
+      intro: bilingual('Mac 自动睡眠、合盖或退出应用都可能中断训练，请先完成电源检查。',
+        'Automatic sleep, closing the lid, or quitting the app can interrupt training. Check power settings first.'),
+      items: [
+        { title: bilingual('防止自动睡眠', 'Prevent automatic sleep'),
+          desc: bilingual('系统设置 → 显示器（或电池 / 电源适配器）→ 接通电源时防止自动进入睡眠；把显示器关闭与系统睡眠区分开。',
+            'System Settings → Displays (or Battery / Power Adapter) → Prevent automatic sleeping on power adapter. Display sleep and system sleep are separate.') },
+        { title: bilingual('允许后台运行与登录项', 'Allow background activity and login items'),
+          desc: bilingual('系统设置 → 通用 → 登录项，检查 MiniMind Pro 的后台权限；需要开机启动时再添加为登录项。',
+            'System Settings → General → Login Items. Check MiniMind Pro background permission; add it as a login item only if wanted.') },
+        { title: bilingual('训练期间不要退出应用', 'Do not quit during training'),
+          desc: bilingual('保持 MiniMind Pro 与训练引擎运行；笔记本合盖通常会睡眠，建议接通电源并避免合盖。',
+            'Keep MiniMind Pro and the engine running. Closing a laptop lid usually sleeps it, so stay plugged in and avoid closing it.') },
+      ],
+      note: bilingual('macOS 安装包未签名、未公证；首次打开被拦截时，在“隐私与安全性”中允许，不影响训练功能。',
+        'The macOS build is unsigned and not notarized. Allow it in Privacy & Security if first launch is blocked; training is unaffected.'),
+    },
+    linux: {
+      intro: bilingual('系统挂起或引擎进程退出会中断训练，请在长时间任务前检查。',
+        'System suspend or an engine process exit interrupts training. Check these items before a long run.'),
+      items: [
+        { title: bilingual('关闭自动挂起', 'Disable automatic suspend'),
+          desc: bilingual('在桌面环境的“设置 → 电源”中关闭自动挂起；笔记本同时检查合盖行为。',
+            'In your desktop Settings → Power, disable automatic suspend. On laptops, also check lid-close behavior.') },
+        { title: bilingual('保持引擎进程运行', 'Keep the engine process running'),
+          desc: bilingual('训练期间不要退出 MiniMind Pro；无桌面环境时使用 run.py --no-window，并放在 tmux 或 systemd 服务中运行。',
+            'Do not quit MiniMind Pro during training. On headless systems, use run.py --no-window under tmux or a systemd service.') },
+        { title: bilingual('保持网络与供电稳定', 'Keep network and power stable'),
+          desc: bilingual('手机远程监控时保持局域网可达；笔记本建议接通电源，避免低电量自动休眠。',
+            'Keep the LAN reachable for phone monitoring. Plug in laptops to avoid low-battery sleep.') },
+      ],
+      note: bilingual('不同桌面环境入口略有差异；服务器训练时，进程守护比桌面电源设置更重要。',
+        'Menu names vary by desktop. On servers, process supervision matters more than desktop power settings.'),
+    },
+  }[platform];
+  return { platform, ...content };
+}
+
+function keepAliveBody() {
+  const guide = keepAliveContent();
+  return `
+    <p class="text-sm muted">${esc(guide.intro)}</p>
+    ${guide.platform === 'android' ? `<div class="keepalive-status" id="keepalive-status">${bilingual('正在检查电池优化状态…', 'Checking battery optimization…')}</div>` : ''}
+    <div class="keepalive-list">
+      ${guide.items.map((item, index) => `
+        <div class="keepalive-item">
+          <span class="keepalive-no">${String(index + 1).padStart(2, '0')}</span>
+          <div class="keepalive-main"><strong>${esc(item.title)}</strong><p>${esc(item.desc)}</p></div>
+          ${item.action ? `<button class="btn btn-ghost btn-sm" data-act="${item.action}">${esc(item.label)}</button>` : ''}
+        </div>`).join('')}
+    </div>
+    <div class="hint-box info mt-12">${ICONS.info}<span>${esc(guide.note)}</span></div>`;
+}
+
+async function refreshKeepAliveStatus() {
+  const el = $('#keepalive-status');
+  const plugin = keepAlivePlugin();
+  if (!el || !plugin) return;
+  try {
+    const status = await plugin.getStatus();
+    const ignored = !!status.batteryOptimizationIgnored;
+    el.className = `keepalive-status ${ignored ? 'ok' : 'warn'}`;
+    el.textContent = ignored
+      ? bilingual('已加入忽略电池优化名单', 'Battery optimization exemption enabled')
+      : bilingual('仍受电池优化限制，建议完成第 1 步', 'Battery optimization is still enabled — complete step 1');
+  } catch {
+    el.textContent = bilingual('请按下面步骤检查系统设置', 'Check the system settings below');
+  }
+}
+
+function showKeepAliveGuide() {
+  localStorage.setItem(KEEPALIVE_KEY, '1');
+  const m = modal({
+    title: bilingual('后台运行与保活设置', 'Background & keep-alive settings'),
+    body: keepAliveBody(),
+    foot: `<button class="btn" data-close>${bilingual('知道了', 'Done')}</button>`,
+    width: '760px',
+  });
+  refreshKeepAliveStatus();
+  return m;
+}
+
+function maybeShowKeepAliveGuide(delay = 500) {
+  if (localStorage.getItem(KEEPALIVE_KEY)) return;
+  setTimeout(() => {
+    if ($('#onboard') || $('.modal-mask')) return;
+    showKeepAliveGuide();
+  }, delay);
+}
+
+async function runKeepAliveAction(method) {
+  const plugin = keepAlivePlugin();
+  if (!plugin || !plugin[method]) {
+    toast(bilingual('当前版本没有系统设置入口，请按文字步骤手动设置。',
+      'This build has no system-settings shortcut; follow the written steps instead.'), 'err');
+    return;
+  }
+  try {
+    const result = await plugin[method]();
+    const message = method === 'requestBatteryOptimization'
+      ? bilingual('请在系统弹窗中选择“允许”。', 'Choose Allow in the system dialog.')
+      : method === 'openAutoStart'
+        ? bilingual('已尝试打开自启动管理，请允许 MiniMind Pro。',
+          'Auto-start settings requested. Allow MiniMind Pro.')
+        : bilingual('请在应用信息中允许后台运行。',
+          'Allow background activity in App info.');
+    toast(result.opened === false && method !== 'requestBatteryOptimization'
+      ? bilingual('未找到对应页面，请手动搜索系统设置。', 'No matching page found; search system settings manually.')
+      : message);
+    setTimeout(refreshKeepAliveStatus, 1200);
+  } catch (err) {
+    toast(err.message || String(err), 'err');
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshKeepAliveStatus();
+});
+
 /* ============================================================ 新手引导 */
 function showOnboarding() {
   if ($('#onboard')) return;
@@ -2438,7 +2644,7 @@ function renderOnboarding() {
       <div class="onboard-head">
         <div class="brand-mark"><span></span></div>
         <div>
-          <div class="onboard-title">欢迎使用 MiniMind <em>Pro</em> 2.0</div>
+          <div class="onboard-title">欢迎使用 MiniMind <em>Pro</em></div>
           <p class="onboard-sub">先选一下界面长什么样、说什么语言，之后在「设置 → 界面」里随时可以改。</p>
         </div>
       </div>
@@ -2489,6 +2695,7 @@ async function boot() {
   localize();
   if ((isNativeApp() || location.protocol === 'file:') && !conn.base) {
     showConnectScreen();
+    maybeShowKeepAliveGuide();
     return;
   }
   try {
@@ -2511,6 +2718,7 @@ async function boot() {
     navigate(NAV.some((item) => item.id === initial) ? initial : 'dashboard');
     refreshEnv();
     if (!localStorage.getItem(ONBOARD_KEY)) showOnboarding();
+    else maybeShowKeepAliveGuide();
   } catch (err) {
     showConnectScreen(err.message);
   }
