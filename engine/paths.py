@@ -3,7 +3,7 @@ import os
 import sys
 
 APP_NAME = "MiniMind Pro"
-VERSION = "2.1.0"
+VERSION = "3.0.0"
 ENGINE_PORT = 8686
 
 
