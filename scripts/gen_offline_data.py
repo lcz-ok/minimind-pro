@@ -14,7 +14,13 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 from pathlib import Path
+
+try:  # Windows 控制台默认不是 UTF-8，避免打印中文时编码报错
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "webui" / "data" / "builtin"
