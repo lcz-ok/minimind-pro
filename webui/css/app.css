@@ -775,13 +775,9 @@ html[data-style="simple"] * { animation: none !important; transition: none !impo
 }
 .mode-status.ok { color: #7ff0d3; border-color: rgba(62, 230, 196, 0.3); background: rgba(62, 230, 196, 0.08); }
 .mode-status.warn { color: #ffe0a3; border-color: rgba(251, 191, 36, 0.3); background: rgba(251, 191, 36, 0.08); }
-.mode-termux { margin-top: 8px; font-size: 11.5px; color: var(--muted); }
-.mode-termux.ok { color: #7ff0d3; }
-.mode-termux.warn { color: #ffe0a3; }
 .mode-block { border-top: 1px dashed var(--line); padding-top: 14px; }
 .mode-block strong { font-size: 13px; }
 .mode-block p { margin: 4px 0 8px; color: var(--muted); font-size: 11.5px; line-height: 1.6; }
-.lite-chart { width: 100%; height: 120px; display: block; margin-top: 12px; }
 textarea.input { resize: vertical; line-height: 1.6; font-family: inherit; }
 
 @media (max-width: 640px) {

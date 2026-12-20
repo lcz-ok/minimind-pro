@@ -796,9 +796,14 @@ async function copyText(text) {
 
 /* ============================================================ 连接 & API */
 const CONN_KEY = 'minimind-pro-connection';
+const ENGINE_MODE_KEY = 'minimind-pro-engine-mode';
 const conn = { base: '', token: '' };
 let apiDown = false;
-let pendingConnect = false;
+let localMode = false;
+
+function setEngineMode(mode) {
+  localStorage.setItem(ENGINE_MODE_KEY, mode);
+}
 
 function loadConnection() {
   try {
@@ -830,6 +835,7 @@ function apiUrl(path) {
 }
 
 async function apiGet(path) {
+  if (localMode) return LocalEngine.get(path);
   const res = await fetch(apiUrl(path), { headers: conn.token ? { 'X-MP-Token': conn.token } : {} });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `请求失败（${res.status}）`);
@@ -838,6 +844,7 @@ async function apiGet(path) {
 }
 
 async function apiPost(path, body) {
+  if (localMode) return LocalEngine.post(path, body);
   const res = await fetch(apiUrl(path), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(conn.token ? { 'X-MP-Token': conn.token } : {}) },
@@ -849,6 +856,7 @@ async function apiPost(path, body) {
 }
 
 async function apiUpload(path, file) {
+  if (localMode) return LocalEngine.upload(path, file);
   const res = await fetch(apiUrl(path), {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },
@@ -859,36 +867,56 @@ async function apiUpload(path, file) {
   return data;
 }
 
+async function saveBlobFile(blob, filename) {
+  if (isNativeApp() && window.Capacitor.Plugins.Filesystem) {
+    const base64 = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',')[1]);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+    const fs = window.Capacitor.Plugins.Filesystem;
+    const targets = [
+      { path: `Download/MiniMindPro/${filename}`, directory: 'EXTERNAL_STORAGE' },
+      { path: `MiniMindPro/${filename}`, directory: 'DOCUMENTS' },
+      { path: filename, directory: 'CACHE' },
+    ];
+    for (const target of targets) {
+      try {
+        const result = await fs.writeFile({ ...target, data: base64, recursive: true });
+        toast(`已保存：${result.uri || target.path}`);
+        return;
+      } catch { /* 换下一个可写目录 */ }
+    }
+    throw new Error('系统限制了文件写入');
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
 async function downloadFile(path, filename) {
+  if (localMode) {
+    try {
+      toast('正在导出…');
+      await saveBlobFile(await LocalEngine.blob(path), filename);
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+    return;
+  }
   const url = apiUrl(path);
   if (isNativeApp() && window.Capacitor.Plugins.Filesystem) {
     try {
       toast('正在保存到下载目录…');
       const res = await fetch(url);
       if (!res.ok) throw new Error('下载失败');
-      const blob = await res.blob();
-      const base64 = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result).split(',')[1]);
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-      });
-      const fs = window.Capacitor.Plugins.Filesystem;
-      const targets = [
-        { path: `Download/MiniMindPro/${filename}`, directory: 'EXTERNAL_STORAGE' },
-        { path: `MiniMindPro/${filename}`, directory: 'DOCUMENTS' },
-        { path: filename, directory: 'CACHE' },
-      ];
-      let savedUri = '';
-      for (const target of targets) {
-        try {
-          const result = await fs.writeFile({ ...target, data: base64, recursive: true });
-          savedUri = result.uri || target.path;
-          break;
-        } catch { /* 换下一个可写目录 */ }
-      }
-      if (!savedUri) throw new Error('系统限制了文件写入');
-      toast(`已保存：${savedUri}`);
+      await saveBlobFile(await res.blob(), filename);
       return;
     } catch (err) {
       toast(`保存失败：${err.message}`, 'err');
@@ -990,7 +1018,9 @@ views.dashboard = () => {
   const totalRecords = datasets.reduce((sum, item) => sum + (item.records || 0), 0);
   const artifactSize = artifacts.reduce((sum, item) => sum + (item.size || 0), 0);
   const train = boot.train || {};
-  const device = env && env.cuda ? `GPU · ${env.cuda_name}` : (env && env.mps ? 'Apple MPS' : 'CPU');
+  const device = localMode
+    ? `手机本机 CPU${env && env.cpu_count ? ` · ${env.cpu_count} 核` : ''}`
+    : (env && env.cuda ? `GPU · ${env.cuda_name}` : (env && env.mps ? 'Apple MPS' : 'CPU'));
   const kernelOk = boot.minimind && boot.minimind.valid;
   const torchOk = env && env.torch;
   const tfOk = env && env.transformers;
@@ -1002,6 +1032,13 @@ views.dashboard = () => {
       <div class="check-text"><strong>${title}</strong><small>${desc}</small></div>
       ${ok ? '' : action}
     </div>`;
+
+  const checklist = localMode
+    ? localChecklist(env, datasets)
+    : checkItem(pyOk, 'Python 运行环境', pyOk ? `已找到 Python ${env.python}` : '未找到 Python，请到设置里指定', `<button class="btn btn-ghost btn-sm" data-act="nav" data-view="settings">去设置</button>`)
+      + checkItem(torchOk, 'PyTorch 训练框架', torchOk ? `torch ${env.torch}${env.cuda ? ' · CUDA 可用' : ''}` : '未安装，可在设置里一键安装', `<button class="btn btn-ghost btn-sm" data-act="nav" data-view="settings">去安装</button>`)
+      + checkItem(!!tfOk, 'transformers / datasets', tfOk ? `transformers ${env.transformers}` : '未安装，可在设置里一键安装', `<button class="btn btn-ghost btn-sm" data-act="nav" data-view="settings">去安装</button>`)
+      + checkItem(!!kernelOk, 'MiniMind 训练内核', kernelOk ? esc(boot.minimind.root) : '未找到内核目录，可一键获取', `<button class="btn btn-ghost btn-sm" data-act="clone-kernel">获取内核</button>`);
 
   return `
     <section class="hero">
@@ -1038,7 +1075,7 @@ views.dashboard = () => {
       <div class="stat">
         <div class="stat-label">${ICONS.bolt} 运行设备</div>
         <div class="stat-value" style="font-size:18px">${esc(device)}</div>
-        <div class="stat-foot">${env && env.python ? `Python ${env.python}` : '检测中…'}</div>
+        <div class="stat-foot">${localMode ? (env ? '本机训练后端就绪' : '正在初始化…') : (env && env.python ? `Python ${env.python}` : '检测中…')}</div>
       </div>
     </div>
 
@@ -1049,10 +1086,7 @@ views.dashboard = () => {
           <button class="btn btn-ghost btn-sm" data-act="refresh-env">${ICONS.refresh}<span>重新检测</span></button>
         </div>
         <div class="checklist">
-          ${checkItem(pyOk, 'Python 运行环境', pyOk ? `已找到 Python ${env.python}` : '未找到 Python，请到设置里指定', `<button class="btn btn-ghost btn-sm" data-act="nav" data-view="settings">去设置</button>`)}
-          ${checkItem(torchOk, 'PyTorch 训练框架', torchOk ? `torch ${env.torch}${env.cuda ? ' · CUDA 可用' : ''}` : '未安装，可在设置里一键安装', `<button class="btn btn-ghost btn-sm" data-act="nav" data-view="settings">去安装</button>`)}
-          ${checkItem(!!tfOk, 'transformers / datasets', tfOk ? `transformers ${env.transformers}` : '未安装，可在设置里一键安装', `<button class="btn btn-ghost btn-sm" data-act="nav" data-view="settings">去安装</button>`)}
-          ${checkItem(!!kernelOk, 'MiniMind 训练内核', kernelOk ? esc(boot.minimind.root) : '未找到内核目录，可一键获取', `<button class="btn btn-ghost btn-sm" data-act="clone-kernel">获取内核</button>`)}
+          ${checklist}
         </div>
       </div>
       <div class="card">
@@ -1089,6 +1123,30 @@ binders.dashboard = () => {
   if (canvas) drawChart(canvas, (S.boot.train.metrics || []).map((m) => ({ x: m.step, y: m.loss })));
   if (!S.envLoaded) refreshEnv();
 };
+
+function localChecklist(env, datasets) {
+  const item = (ok, title, desc, action = '') => `
+    <div class="check-item">
+      <span class="check-ico ${ok ? 'ok' : 'bad'}">${ok ? ICONS.check : ICONS.x}</span>
+      <div class="check-text"><strong>${title}</strong><small>${desc}</small></div>
+      ${ok ? '' : action}
+    </div>`;
+  const storage = (env && env.storage) || {};
+  const used = (storage.models || 0) + (storage.datasets || 0);
+  const quota = storage.quota || 0;
+  return item(true, bilingual('手机本机引擎', 'Built-in phone engine'),
+    bilingual('已内置在应用里，无需 Termux 或电脑', 'Built into the app — no Termux or PC'),
+    '')
+    + item(true, bilingual('本机训练后端', 'On-device training backend'),
+      env ? bilingual(`JS 训练内核 · ${env.cpu_count} 核`, `JS training core · ${env.cpu_count} cores`) : '…')
+    + item(true, bilingual('本机存储', 'Phone storage'),
+      quota
+        ? bilingual(`模型与数据占用 ${fmt.size(used)} / 可用 ${fmt.size(quota)}`, `${fmt.size(used)} used of ${fmt.size(quota)}`)
+        : bilingual(`模型与数据占用 ${fmt.size(used)}`, `${fmt.size(used)} used`))
+    + item(datasets.length > 0, bilingual('训练数据', 'Training data'),
+      datasets.length ? bilingual(`已导入 ${datasets.length} 个数据集`, `${datasets.length} datasets ready`) : bilingual('还没有数据集，先导入或生成示例', 'No datasets yet — import or generate a sample'),
+      `<button class="btn btn-ghost btn-sm" data-act="nav" data-view="data">导入数据</button>`);
+}
 
 function trainLabel(status) {
   return translateText(({ running: '训练中', success: '已完成', failed: '已失败', stopped: '已停止', stopping: '正在停止', idle: '待命中' })[status] || '待命中');
@@ -1345,7 +1403,7 @@ views.train = () => {
               <div class="param-grid">${list.map((p) => paramField(p, params)).join('')}</div>
             </div>`).join('')}
           <div class="hint-box info mt-12">${ICONS.info}
-            <span>训练产物会保存到 <b class="mono">${esc(S.boot.paths.out)}</b>，中途按保存间隔自动落盘。${S.boot.app.android ? '手机端默认使用下载目录。' : ''}</span>
+            <span>训练产物会保存到 <b class="mono">${esc(S.boot.paths.out)}</b>，中途按保存间隔自动落盘。${localMode ? '可随时在「模型」页导出。' : S.boot.app.android ? '手机端默认使用下载目录。' : ''}</span>
           </div>
           <div class="row mt-12">
             <button class="btn" data-act="start-train" ${running ? 'disabled' : ''}>${ICONS.play}<span>${running ? '训练进行中…' : '开始训练'}</span></button>
@@ -1369,7 +1427,7 @@ function livePanel(train) {
   return `
     <div class="sec-head">
       <div><h2>实时监控</h2><p>${running ? `已训练 ${fmt.duration(train.elapsed)}` : '启动训练后这里会实时刷新'}</p></div>
-      <span class="badge ${running ? 'accent' : train.status === 'failed' ? 'danger' : 'blue'}">${trainLabel(train.status)}</span>
+      <span class="badge ${running ? 'accent' : train.status === 'failed' ? 'danger' : 'blue'}" id="train-badge">${trainLabel(train.status)}</span>
     </div>
     <div>
       <div class="progress-shell"><div class="progress-bar" id="train-progress" style="width:${progress.percent || 0}%"></div></div>
@@ -1509,6 +1567,7 @@ async function startTrain() {
     }
     toast('训练已启动');
     S.logSeq = 0;
+    S.trainStatus = 'running';
     S.boot.train = { ...(S.boot.train || {}), status: 'running', metrics: [], logs: [] };
     renderView();
   } catch (err) {
@@ -1574,13 +1633,20 @@ function applyTrainSnapshot(train, artifacts) {
     if (autoScroll) consoleEl.scrollTop = consoleEl.scrollHeight;
   }
 
+  const badge = $('#train-badge');
+  if (badge) {
+    badge.textContent = trainLabel(train.status);
+    badge.className = `badge ${['running', 'stopping'].includes(train.status) ? 'accent' : train.status === 'failed' ? 'danger' : 'blue'}`;
+  }
+
   const hintBox = $('#train-hint');
   if (hintBox) {
     hintBox.innerHTML = train.hint ? `<div class="hint-box error">${ICONS.alert}<span>${esc(tx(train.hint))}</span></div>` : '';
   }
   updateGlobalChips();
 
-  if (prevStatus === 'running' && ['success', 'failed', 'stopped'].includes(train.status)) {
+  const finished = ['success', 'failed', 'stopped'].includes(train.status);
+  if (finished && prevStatus !== train.status) {
     const messages = { success: '训练完成，权重已保存', failed: '训练异常结束，请查看日志', stopped: '训练已停止，已保存当前权重' };
     toast(messages[train.status] || '训练结束', train.status === 'failed' ? 'err' : 'ok', 5000);
     refreshBoot(['artifacts']);
@@ -1821,7 +1887,7 @@ async function sendChat() {
 }
 
 /* ============================================================ 设置 */
-views.settings = () => {
+function remoteSettingsView() {
   const boot = S.boot;
   const env = S.env || {};
   const cfg = boot.settings || {};
@@ -1919,7 +1985,7 @@ views.settings = () => {
             <div class="lan-url mt-8"><span>${esc(url)}</span>
               <button class="btn btn-ghost btn-sm" data-act="copy" data-text="${esc(url)}">${ICONS.copy}<span>复制</span></button>
             </div>`).join('') : '<div class="hint-box error mt-8">' + ICONS.alert + '<span>没有检测到局域网地址，请确认设备已联网。</span></div>'}
-          <div class="hint-box info mt-12">${ICONS.phone}<span>手机也可以本地训练：安装 Termux 后运行仓库里的 <b class="mono">scripts/termux_bootstrap.sh</b>，手机内存足够时即可在本机开训，产物默认保存在手机下载目录。</span></div>`
+          <div class="hint-box info mt-12">${ICONS.phone}<span>手机 App 已内置本机引擎，打开即可训练；需要完整 PyTorch 内核时可用 Termux，或直接连接这台电脑。</span></div>`
         : `<p class="text-xs muted">开启后，同一局域网内的手机可以通过应用内地址连接这台电脑，直接启动/监控训练。所有请求都需要令牌校验。</p>`}
       </div>
 
@@ -1939,6 +2005,19 @@ views.settings = () => {
       </div>
     </div>
 
+    ${settingsUiCard()}
+
+    ${settingsKeepAliveCard()}
+
+    ${settingsFormatCard(boot)}
+
+    ${settingsAboutCard(boot)}`;
+}
+
+views.settings = () => (localMode ? localSettingsView() : remoteSettingsView());
+
+function settingsUiCard() {
+  return `
     <div class="card mt-16">
       <div class="sec-head">
         <div><h2>界面</h2><p>选择你喜欢的界面外观，之后随时可以改</p></div>
@@ -1963,36 +2042,105 @@ views.settings = () => {
         </div>
       </div>
       <div class="hint-box info mt-12">${ICONS.info}<span>界面语言只影响按钮、菜单等界面文字，不会改变模型回答的语言；模型回答的语言由训练数据的语言决定。</span></div>
-    </div>
+    </div>`;
+}
 
+function settingsKeepAliveCard() {
+  return `
     <div class="card mt-16">
       <div class="sec-head">
         <div><h2>${bilingual('后台运行与保活', 'Background & keep-alive')}</h2><p>${bilingual('避免睡眠、省电策略或系统清理中断训练', 'Prevent sleep, power saving, or system cleanup from interrupting training')}</p></div>
         <button class="btn btn-ghost btn-sm" data-act="keepalive-guide">${ICONS.bolt}<span>${bilingual('查看保活设置', 'Open keep-alive guide')}</span></button>
       </div>
       <p class="text-sm muted mb-0">${esc(keepAliveSummary())}</p>
-    </div>
+    </div>`;
+}
 
+function settingsFormatCard(boot) {
+  return `
     <div class="card mt-16">
       <div class="sec-head">
         <div><h2>训练文件格式</h2><p>训练前先看格式：不同任务读取不同的 JSONL 文件，示例可直接生成</p></div>
-        <button class="btn btn-ghost btn-sm" data-act="open-target" data-target="datasets">${ICONS.folder}<span>打开数据集目录</span></button>
+        <button class="btn btn-ghost btn-sm" data-act="make-sample" data-kind="pretrain">${ICONS.plus}<span>生成预训练示例</span></button>
       </div>
       <div class="format-list">${(boot.data_formats || []).map(formatItem).join('')}</div>
       <p class="text-xs muted mt-12">提示：预训练读取 {"text": ...}，全参 SFT / LoRA 读取 {"conversations": ...}，DPO 读取 {"chosen": ..., "rejected": ...}。所有格式都可以从 TXT 自动转换得到。</p>
-    </div>
+    </div>`;
+}
 
+function settingsAboutCard(boot) {
+  return `
     <div class="card mt-16">
       <div class="sec-head"><div><h2>关于</h2><p>MiniMind Pro 让训练 MiniMind 不必再记命令</p></div></div>
       <div class="about-list">
         <div class="row"><span>版本</span><span class="mono text-xs">${esc(boot.app.version)}</span></div>
         <div class="row"><span>运行平台</span><span class="mono text-xs">${esc(boot.app.os_name)}${boot.app.android ? ' · Android' : ''}</span></div>
+        <div class="row"><span>运行方式</span><span class="text-xs">${localMode ? '手机本机引擎' : '电脑引擎'}</span></div>
         <div class="row"><span>界面主题</span><span class="text-xs">${document.documentElement.dataset.theme === 'dark' ? '深色' : '浅色'}</span></div>
         <div class="row"><span>界面语言</span><span class="text-xs">${lang.current === 'en' ? 'English' : '中文'}</span></div>
         <div class="row"><span>开源地址</span><span class="text-xs">github.com/lcz-ok/minimind-pro</span></div>
       </div>
     </div>`;
-};
+}
+
+function localRuntimeCards(env) {
+  const storage = env.storage || {};
+  const used = (storage.models || 0) + (storage.datasets || 0);
+  return `
+    <div class="grid grid-2">
+      <div class="card">
+        <div class="sec-head"><div><h2>运行方式</h2><p>本机引擎已内置，功能与电脑端完全一致</p></div>
+          <span class="badge accent">手机本机</span></div>
+        <div class="about-list">
+          <div class="row"><span>当前引擎</span><span class="text-xs">MiniMind Pro 本机引擎</span></div>
+          <div class="row"><span>训练后端</span><span class="text-xs">JS 训练内核（CPU）</span></div>
+          <div class="row"><span>数据存放</span><span class="text-xs">手机应用内存储</span></div>
+        </div>
+        <div class="row mt-12">
+          <button class="btn btn-ghost" data-act="connect-pc">${ICONS.link}<span>连接电脑（独显）</span></button>
+          <button class="btn btn-ghost" data-act="open-termux">${ICONS.phone}<span>Termux 完整内核</span></button>
+        </div>
+        <div class="hint-box info mt-12">${ICONS.info}<span>本机模式无需安装任何依赖；训练、模型与数据都保存在手机本地，不会上传云端。</span></div>
+      </div>
+      <div class="card">
+        <div class="sec-head"><div><h2>本机算力与存储</h2><p>训练直接使用手机内存，数据不离开设备</p></div>
+          <button class="btn btn-ghost btn-sm" data-act="refresh-env">${ICONS.refresh}<span>刷新</span></button></div>
+        <div class="about-list">
+          <div class="row"><span>CPU 核心</span><span class="mono text-xs">${env.cpu_count || '—'} 核</span></div>
+          <div class="row"><span>设备内存</span><span class="mono text-xs">${env.ram_gb ? `${env.ram_gb} GB` : '由系统管理'}</span></div>
+          <div class="row"><span>模型与数据</span><span class="mono text-xs">${fmt.size(used)}</span></div>
+          <div class="row"><span>可用空间</span><span class="mono text-xs">${storage.quota ? fmt.size(storage.quota) : '—'}</span></div>
+        </div>
+        <div class="hint-box info mt-12">${ICONS.bolt}<span>本机训练使用字符级神经网络：真实反向传播、真实 loss 曲线，训练步数越多效果越好。</span></div>
+      </div>
+    </div>`;
+}
+
+function localSettingsView() {
+  const boot = S.boot;
+  const env = S.env || {};
+  return `
+    ${localRuntimeCards(env)}
+
+    <div class="card mt-16">
+      <div class="sec-head"><div><h2>模型与数据位置</h2><p>保存在手机应用内，可随时导出</p></div></div>
+      <div class="about-list">
+        <div class="row"><span>工作目录</span><span class="mono text-xs">${esc(boot.paths.workspace)}</span></div>
+        <div class="row"><span>数据集</span><span class="mono text-xs">${esc(boot.paths.datasets)}</span></div>
+        <div class="row"><span>模型输出</span><span class="mono text-xs">${esc(boot.paths.out)}</span></div>
+        <div class="row"><span>训练断点</span><span class="mono text-xs">${esc(boot.paths.checkpoints)}</span></div>
+      </div>
+      <div class="hint-box info mt-12">${ICONS.download}<span>在「模型」页点下载即可把权重导出为 JSON 文件，也可以导入到电脑端继续使用。</span></div>
+    </div>
+
+    ${settingsUiCard()}
+
+    ${settingsKeepAliveCard()}
+
+    ${settingsFormatCard(boot)}
+
+    ${settingsAboutCard(boot)}`;
+}
 
 function formatItem(f) {
   const fields = (f.fields || []).map((fld) => `
@@ -2085,8 +2233,9 @@ function updateGlobalChips() {
   if (deviceChip) {
     const env = S.env || {};
     deviceChip.className = 'chip';
-    deviceChip.textContent = env.cuda ? `GPU · ${env.cuda_name || 'CUDA'}`
-      : env.mps ? 'Apple MPS' : translateText(env.ok ? 'CPU 训练' : '检测设备中');
+    deviceChip.textContent = localMode
+      ? `手机 CPU${env.cpu_count ? ` · ${env.cpu_count} 核` : ''}`
+      : (env.cuda ? `GPU · ${env.cuda_name || 'CUDA'}` : env.mps ? 'Apple MPS' : translateText(env.ok ? 'CPU 训练' : '检测设备中'));
   }
   const status = (S.boot.train || {}).status;
   if (runChip) {
@@ -2095,7 +2244,7 @@ function updateGlobalChips() {
   if (pill && pillText) {
     const ready = boot.minimind && boot.minimind.valid;
     pill.classList.toggle('warn', !ready);
-    pillText.textContent = translateText(ready ? '引擎就绪' : '等待配置内核');
+    pillText.textContent = translateText(ready ? (localMode ? '本机引擎就绪' : '引擎就绪') : '等待配置内核');
   }
 }
 
@@ -2107,7 +2256,9 @@ const ACTIONS = {
     const target = el.dataset.target;
     try {
       const res = await apiPost('/api/open', { target });
-      if (!res.opened) toast('无法自动打开，请手动前往该目录', 'err');
+      if (!res.opened) {
+        toast(localMode ? '本机模式没有系统窗口可打开，请在「模型」页导出文件' : '无法自动打开，请手动前往该目录', 'err');
+      }
     } catch (err) { toast(err.message, 'err'); }
   },
   'pick-dataset-file': () => pickDatasetFile(),
@@ -2189,7 +2340,8 @@ const ACTIONS = {
       const params = { ...ensureParams() };
       const datasetEl = $('#param-dataset-path');
       if (datasetEl && datasetEl.value) params.data_path = datasetEl.value;
-      box.textContent = `python trainer/train_${S.task === 'sft' ? 'full_sft' : S.task}.py ` +
+      const prefix = localMode ? '手机本机引擎' : `python trainer/train_${S.task === 'sft' ? 'full_sft' : S.task}.py`;
+      box.textContent = `${prefix} ` +
         Object.entries(params).filter(([, v]) => v !== '' && v != null)
           .map(([k, v]) => `--${k} ${v}`).join(' ');
     }
@@ -2315,24 +2467,19 @@ const ACTIONS = {
     localize();
     await persistUiSettings({ ui_style: currentStyle(), ui_lang: lang.current });
     toast('界面偏好已保存');
-    if (pendingConnect) {
-      showConnectScreen();
-      maybeShowKeepAliveGuide(500);
-    } else {
-      maybeShowKeepAliveGuide(250);
-    }
+    maybeShowKeepAliveGuide(250);
   },
   'keepalive-guide': () => showKeepAliveGuide(),
   'keepalive-battery': () => runKeepAliveAction('requestBatteryOptimization'),
   'keepalive-autostart': () => runKeepAliveAction('openAutoStart'),
   'keepalive-app-settings': () => runKeepAliveAction('openAppSettings'),
-  'probe-local': () => refreshLocalEngineStatus(),
-  'enter-local': () => enterLocalMode(),
+  'probe-local': () => refreshEnv(),
+  'use-local': () => useLocalEngineMode(),
+  'connect-pc': () => showConnectScreen(),
+  'open-termux': () => openTermuxGuide(),
   'copy-termux': () => copyText(($('#termux-cmd') || {}).textContent || ''),
   'termux-fdroid': () => openExternalUrl('https://f-droid.org/packages/com.termux/'),
   'termux-github': () => openExternalUrl('https://github.com/termux/termux-app/releases'),
-  'lite-train': () => liteTrain(),
-  'lite-generate': () => liteGenerate(),
 };
 
 async function openExternalUrl(url) {
@@ -2717,21 +2864,18 @@ async function boot() {
   applyStyle(localStorage.getItem(STYLE_KEY) || 'fancy');
   applyTheme(localStorage.getItem('minimind-pro-theme') || 'dark');
   localize();
-  if ((isNativeApp() || location.protocol === 'file:') && !conn.base) {
-    // 手机端先让用户选界面风格与语言，再进入连接 / 本机训练页
-    pendingConnect = true;
-    $('#boot').classList.add('done');
-    $('#app').classList.remove('hidden');
-    $('#view').innerHTML = '<div class="view-inner"></div>';
-    $('#nav').innerHTML = '';
-    $('#mobile-nav').innerHTML = '';
-    if (!localStorage.getItem(ONBOARD_KEY)) {
-      showOnboarding();
-    } else {
-      showConnectScreen();
-      maybeShowKeepAliveGuide(700);
+  const native = isNativeApp() || location.protocol === 'file:';
+  const savedMode = localStorage.getItem(ENGINE_MODE_KEY);
+  const forceLocal = new URLSearchParams(location.search).get('engine') === 'local';
+  if (!conn.base && (forceLocal || savedMode === 'local' || (native && savedMode !== 'remote'))) {
+    // 手机端默认启用内置本机引擎：电脑端的全部功能都在手机内存中运行
+    localMode = true;
+    try {
+      await LocalEngine.init();
+    } catch (err) {
+      showConnectScreen(err.message);
+      return;
     }
-    return;
   }
   try {
     await refreshBoot();
@@ -2760,11 +2904,13 @@ async function boot() {
 }
 
 function showConnectScreen(message) {
-  $('#boot').classList.add('done');
+  const bootEl = $('#boot');
+  if (bootEl) bootEl.classList.add('done');
   const app = $('#app');
   app.classList.remove('hidden');
-  $('#page-title').textContent = bilingual('开始使用', 'Get started');
-  $('#page-sub').textContent = bilingual('手机可以本机训练，也可以连接电脑', 'Train on this phone, or connect to a PC');
+  localMode = false;
+  $('#page-title').textContent = bilingual('选择运行方式', 'Choose where to run');
+  $('#page-sub').textContent = bilingual('手机本机引擎拥有电脑端的全部功能', 'The built-in phone engine has every desktop feature');
   ['#chip-kernel', '#chip-device', '#chip-run'].forEach((id) => {
     const el = $(id);
     if (el) el.classList.add('hidden');
@@ -2780,69 +2926,43 @@ function showConnectScreen(message) {
       <div class="mode-hero">
         <div class="brand-mark" style="width:46px;height:46px"><span></span></div>
         <div>
-          <h2>${bilingual('选择训练方式', 'Choose how to train')}</h2>
-          <p>${bilingual('手机可以先在本机训练，不需要电脑；也可以连接电脑使用独显。',
-            'Train directly on this phone without a PC, or connect to a PC with a GPU.')}</p>
+          <h2>${bilingual('选择运行方式', 'Choose where to run')}</h2>
+          <p>${bilingual('本机引擎已经内置在应用里：不需要 Termux，也不需要电脑。',
+            'The engine is built into the app — no Termux and no PC required.')}</p>
         </div>
       </div>
 
       <div class="card mode-card">
         <div class="sec-head">
-          <div><h2>${bilingual('本机训练（推荐）', 'Train on this phone')}</h2>
-            <p>${bilingual('用手机内存与存储运行完整训练引擎，数据不离开手机', 'Run the full engine on phone memory and storage — data never leaves the device')}</p></div>
-          <span class="badge" id="local-badge">${bilingual('检测中', 'Checking')}</span>
+          <div><h2>${bilingual('手机本机引擎（推荐）', 'Built-in phone engine')}</h2>
+            <p>${bilingual('数据转换、训练、实时曲线、模型管理、对话全部在手机本地完成，数据不会离开设备。',
+              'Conversion, training, live curves, model management and chat all stay on the phone.')}</p></div>
+          <span class="badge accent">${bilingual('无需安装', 'Built in')}</span>
         </div>
-        <div class="mode-status" id="local-status">${bilingual('正在检测本机引擎…', 'Looking for a local engine…')}</div>
-        <div class="mode-termux" id="termux-state"></div>
-        <div class="row mt-12">
-          <button class="btn" id="btn-local-enter" data-act="enter-local" disabled>${ICONS.play}<span>${bilingual('进入本机训练', 'Start local training')}</span></button>
-          <button class="btn btn-ghost" data-act="probe-local">${ICONS.refresh}<span>${bilingual('重新检测', 'Check again')}</span></button>
-        </div>
-        <div class="mode-block mt-16">
-          <strong>${bilingual('没有本机引擎？安装 Termux 即可', 'No local engine? Install Termux')}</strong>
-          <p>${bilingual('Termux 是免费终端应用，装好后运行下面三条命令，引擎会在手机本地启动；之后回到这里点「进入本机训练」。',
-            'Termux is a free terminal app. Run the three commands below to start the engine on your phone, then come back and tap “Start local training”.')}</p>
-          <div class="preview-block mono" id="termux-cmd">pkg install -y git
-cd ~
-git clone --depth 1 https://github.com/lcz-ok/minimind-pro.git
-bash minimind-pro/scripts/termux_bootstrap.sh</div>
-          <div class="row mt-8">
-            <button class="btn btn-ghost btn-sm" data-act="copy-termux">${ICONS.copy}<span>${bilingual('复制命令', 'Copy commands')}</span></button>
-            <button class="btn btn-ghost btn-sm" data-act="termux-fdroid">${ICONS.download}<span>Termux · F-Droid</span></button>
-            <button class="btn btn-ghost btn-sm" data-act="termux-github">${ICONS.download}<span>Termux · GitHub</span></button>
-          </div>
-        </div>
-      </div>
-
-      <div class="card mode-card">
-        <div class="sec-head">
-          <div><h2>${bilingual('轻量本机训练（无需 Termux）', 'Quick in-app training (no Termux)')}</h2>
-            <p>${bilingual('直接在应用内用手机内存训练一个迷你语言模型，适合先熟悉流程', 'Train a tiny language model inside the app using phone memory — great for a first run')}</p></div>
-        </div>
-        <div class="field">
-          <label>${bilingual('训练文本', 'Training text')}</label>
-          <textarea class="input" id="lite-text" rows="5" placeholder="${bilingual('粘贴一段中文或英文文本，至少 40 个字符', 'Paste some text — at least 40 characters')}">${bilingual('人工智能正在改变我们的工作方式。语言模型通过学习大量文本，逐渐掌握词语之间的搭配规律。训练不是一次完成的，需要反复调整数据与参数。', 'Artificial intelligence is changing how we work. A language model learns the patterns between words from lots of text. Training is iterative: adjust data and parameters, then look at the loss again.')}</textarea>
-        </div>
-        <div class="row mt-8">
-          <button class="btn" data-act="lite-train">${ICONS.bolt}<span>${bilingual('开始训练', 'Train')}</span></button>
-          <button class="btn btn-ghost" data-act="lite-generate">${ICONS.spark}<span>${bilingual('生成文本', 'Generate')}</span></button>
-          <span class="text-xs muted" id="lite-status">${bilingual('模型只保存在本次会话内存中', 'The model stays in memory for this session')}</span>
-        </div>
-        <canvas id="lite-chart" class="lite-chart"></canvas>
-        <div class="preview-block" id="lite-out">${bilingual('训练完成后点「生成文本」，这里会显示模型续写的内容。', 'After training, tap Generate to see what the model writes.')}</div>
+        <div class="mode-status ok">${bilingual('本机引擎可用：直接使用手机内存与存储训练',
+          'Local engine ready — training uses phone memory and storage')}</div>
+        <button class="btn btn-block mt-12" data-act="use-local">${ICONS.play}<span>${bilingual('进入本机模式', 'Use the phone engine')}</span></button>
       </div>
 
       <div class="card mode-card">
         <div class="sec-head">
           <div><h2>${bilingual('连接电脑', 'Connect to a PC')}</h2>
-            <p>${bilingual('用独显训练时，把电脑上的地址填到这里', 'For GPU training, paste the address shown on your PC')}</p></div>
+            <p>${bilingual('需要独显、或者要训练完整 MiniMind 模型时使用', 'Use a GPU, or train the full MiniMind model')}</p></div>
         </div>
-        <p class="text-xs muted">${message ? esc(message) : bilingual('在电脑上打开应用 → 设置 → 手机连接，复制带令牌的地址。', 'On the PC: Settings → Phone link, then copy the address with token.')}</p>
+        <p class="text-xs muted">${message ? esc(message) : bilingual('在电脑上打开应用 → 设置 → 手机连接，复制带令牌的地址填到下面。', 'On the PC: Settings → Phone link, then copy the address with token.')}</p>
         <div class="field">
           <label>${bilingual('引擎地址（含令牌）', 'Engine address (with token)')}</label>
           <input class="input" id="connect-url" placeholder="http://192.168.1.10:8686/?token=xxxx" />
         </div>
         <button class="btn btn-block mt-12" id="connect-btn">${ICONS.link}<span>${bilingual('连接电脑', 'Connect')}</span></button>
+      </div>
+
+      <div class="card mode-card">
+        <div class="sec-head">
+          <div><h2>${bilingual('Termux 完整内核（可选）', 'Termux full kernel (optional)')}</h2>
+            <p>${bilingual('只有想用 PyTorch 跑官方 MiniMind 训练脚本时才需要', 'Only needed for the official PyTorch training scripts')}</p></div>
+        </div>
+        <button class="btn btn-ghost" data-act="open-termux">${ICONS.phone}<span>${bilingual('查看安装命令与下载地址', 'Show commands and downloads')}</span></button>
       </div>
     </div>`;
   bindConnectScreen();
@@ -2859,32 +2979,22 @@ function bindConnectScreen() {
         const url = new URL(raw.includes('://') ? raw : `http://${raw}`);
         const token = url.searchParams.get('token') || '';
         saveConnection(url.origin, token);
+        setEngineMode('remote');
         location.reload();
       } catch {
         toast('地址格式不正确', 'err');
       }
     });
   }
-  refreshLocalEngineStatus();
 }
 
-/* ============================================================ 本机训练 */
-let localEngineUrl = '';
-let localProbeSeq = 0;
-
-async function probeLocalEngine(timeout = 1800) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
-  try {
-    const res = await fetch(`http://127.0.0.1:8686/api/health`, { signal: controller.signal, cache: 'no-store' });
-    if (!res.ok) return '';
-    const data = await res.json();
-    return data && data.ok ? 'http://127.0.0.1:8686' : '';
-  } catch {
-    return '';
-  } finally {
-    clearTimeout(timer);
-  }
+/* ============================================================ 运行方式切换 */
+function useLocalEngineMode() {
+  localStorage.removeItem(CONN_KEY);
+  conn.base = '';
+  conn.token = '';
+  setEngineMode('local');
+  location.reload();
 }
 
 async function detectTermux() {
@@ -2898,146 +3008,31 @@ async function detectTermux() {
   }
 }
 
-async function refreshLocalEngineStatus() {
-  const el = $('#local-status');
-  const badge = $('#local-badge');
-  const termuxState = $('#termux-state');
-  const enter = $('#btn-local-enter');
-  if (!el) return;
-  const seq = ++localProbeSeq;
-  el.className = 'mode-status';
-  el.textContent = bilingual('正在检测本机引擎…', 'Looking for a local engine…');
-  const url = await probeLocalEngine();
-  const termux = await detectTermux();
-  if (seq !== localProbeSeq) return;
-  localEngineUrl = url;
-  if (url) {
-    el.className = 'mode-status ok';
-    el.textContent = bilingual('已检测到本机引擎，可以直接开始训练', 'Local engine detected — ready to train');
-    if (badge) { badge.className = 'badge accent'; badge.textContent = bilingual('已就绪', 'Ready'); }
-    if (enter) enter.disabled = false;
-  } else {
-    el.className = 'mode-status warn';
-    el.textContent = bilingual('暂未检测到本机引擎', 'No local engine detected yet');
-    if (badge) { badge.className = 'badge warn'; badge.textContent = bilingual('未启动', 'Not running'); }
-    if (enter) enter.disabled = true;
-  }
-  if (termuxState) {
-    if (termux === true) {
-      termuxState.textContent = bilingual('已检测到 Termux：启动引擎后点「重新检测」即可。',
-        'Termux is installed. Start the engine, then tap “Check again”.');
-      termuxState.className = 'mode-termux ok';
-    } else if (termux === false) {
-      termuxState.textContent = bilingual('未检测到 Termux，可先下载安装；也可以直接使用下面的轻量本机训练。',
-        'Termux not found. Install it below, or use the quick in-app training instead.');
-      termuxState.className = 'mode-termux warn';
-    } else {
-      termuxState.textContent = '';
-      termuxState.className = 'mode-termux';
-    }
-  }
-}
-
-function enterLocalMode() {
-  if (!localEngineUrl) {
-    toast(bilingual('还没有检测到本机引擎，请先按提示启动。', 'No local engine yet — follow the steps above.'), 'err');
-    return;
-  }
-  saveConnection(localEngineUrl, '');
-  location.reload();
-}
-
-/* 应用内轻量训练：字符级二元语言模型，纯前端 + 手机内存 */
-const lite = { training: false, loss: [], chars: [], W: null };
-
-function liteTrain() {
-  if (lite.training) return;
-  const input = $('#lite-text');
-  const text = input ? input.value : '';
-  if (text.length < 40) {
-    toast(bilingual('文本太短，至少 40 个字符', 'Text is too short — at least 40 characters'), 'err');
-    return;
-  }
-  const freq = new Map();
-  for (const ch of text) freq.set(ch, (freq.get(ch) || 0) + 1);
-  const chars = [...freq.entries()].sort((a, b) => b[1] - a[1]).slice(0, 160).map((item) => item[0]);
-  const index = new Map(chars.map((ch, i) => [ch, i]));
-  const charsArr = Array.from(text);
-  const pairs = [];
-  for (let i = 0; i < charsArr.length - 1; i += 1) {
-    const a = index.get(charsArr[i]);
-    const b = index.get(charsArr[i + 1]);
-    if (a != null && b != null) pairs.push([a, b]);
-  }
-  if (pairs.length < 8) {
-    toast(bilingual('有效字符太少，换一段更长的文本试试', 'Not enough usable characters — try a longer text'), 'err');
-    return;
-  }
-  const V = chars.length;
-  const W = new Float32Array(V * V);
-  const epochs = 30;
-  const lr = 0.4;
-  lite.training = true;
-  lite.loss = [];
-  lite.chars = chars;
-  lite.W = W;
-  let epoch = 0;
-  const status = $('#lite-status');
-  const runEpoch = () => {
-    let total = 0;
-    const probs = new Float32Array(V);
-    for (const [a, b] of pairs) {
-      const base = a * V;
-      let max = -Infinity;
-      for (let j = 0; j < V; j += 1) if (W[base + j] > max) max = W[base + j];
-      let sum = 0;
-      for (let j = 0; j < V; j += 1) { const e = Math.exp(W[base + j] - max); probs[j] = e; sum += e; }
-      total += -Math.log(Math.max(probs[b] / sum, 1e-9));
-      for (let j = 0; j < V; j += 1) W[base + j] -= lr * (probs[j] / sum - (j === b ? 1 : 0));
-    }
-    epoch += 1;
-    lite.loss.push(total / pairs.length);
-    if (status) {
-      status.textContent = bilingual(`第 ${epoch}/${epochs} 轮 · loss ${(total / pairs.length).toFixed(3)}`,
-        `Epoch ${epoch}/${epochs} · loss ${(total / pairs.length).toFixed(3)}`);
-    }
-    const canvas = $('#lite-chart');
-    if (canvas) drawChart(canvas, lite.loss.map((y, i) => ({ x: i, y })));
-    if (epoch < epochs) {
-      timers.push(setTimeout(runEpoch, 0));
-    } else {
-      lite.training = false;
-      if (status) status.textContent = bilingual(`训练完成 · 词表 ${V} 个字符 · 模型在手机内存中`, `Done · vocabulary ${V} chars · model kept in phone memory`);
-      toast(bilingual('本机轻量训练完成', 'In-app training finished'));
-    }
-  };
-  runEpoch();
-}
-
-function liteGenerate() {
-  if (!lite.W || !lite.chars.length) {
-    toast(bilingual('请先完成一次轻量训练', 'Train a model first'), 'err');
-    return;
-  }
-  const V = lite.chars.length;
-  const W = lite.W;
-  let current = lite.chars[Math.floor(Math.random() * V)];
-  let out = current;
-  for (let n = 0; n < 160; n += 1) {
-    const base = lite.chars.indexOf(current) * V;
-    let max = -Infinity;
-    for (let j = 0; j < V; j += 1) if (W[base + j] > max) max = W[base + j];
-    let sum = 0;
-    const probs = new Float32Array(V);
-    for (let j = 0; j < V; j += 1) { const e = Math.exp(W[base + j] - max); probs[j] = e; sum += e; }
-    let r = Math.random() * sum;
-    let pick = 0;
-    for (let j = 0; j < V; j += 1) { r -= probs[j]; if (r <= 0) { pick = j; break; } }
-    current = lite.chars[pick];
-    out += current;
-  }
-  const box = $('#lite-out');
-  if (box) box.textContent = out;
+async function openTermuxGuide() {
+  const installed = await detectTermux();
+  const status = installed === true
+    ? bilingual('已检测到 Termux', 'Termux detected')
+    : installed === false
+      ? bilingual('未检测到 Termux，可先下载安装', 'Termux not found — download it first')
+      : bilingual('当前环境无法检测 Termux', 'Cannot check Termux in this environment');
+  modal({
+    title: bilingual('Termux 完整内核（可选）', 'Termux full kernel (optional)'),
+    body: `
+      <p class="text-sm muted">${bilingual('手机本机引擎已经包含全部功能；只有想用 PyTorch 训练完整 MiniMind 模型时才需要 Termux。',
+        'The built-in engine already covers every feature. Termux is only for the full PyTorch MiniMind model.')}</p>
+      <div class="mode-status ${installed === true ? 'ok' : 'warn'}">${status}</div>
+      <div class="preview-block mono mt-12" id="termux-cmd">pkg install -y git
+cd ~
+git clone --depth 1 https://github.com/lcz-ok/minimind-pro.git
+bash minimind-pro/scripts/termux_bootstrap.sh</div>
+      <div class="row mt-8">
+        <button class="btn btn-ghost btn-sm" data-act="copy-termux">${ICONS.copy}<span>${bilingual('复制命令', 'Copy commands')}</span></button>
+        <button class="btn btn-ghost btn-sm" data-act="termux-fdroid">${ICONS.download}<span>Termux · F-Droid</span></button>
+        <button class="btn btn-ghost btn-sm" data-act="termux-github">${ICONS.download}<span>Termux · GitHub</span></button>
+      </div>`,
+    foot: `<button class="btn" data-close>${bilingual('知道了', 'Done')}</button>`,
+    width: '680px',
+  });
 }
 
 boot();
