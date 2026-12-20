@@ -90,6 +90,12 @@ const KEEPALIVE_KEY = 'minimind-pro-keepalive-seen';
 const lang = { current: 'zh' };
 
 /* 中文 → 英文词典：界面文案全部在这里集中维护，模型输出不翻译 */
+const UI_LANGS = window.I18N_LANGS || [
+  { code: 'zh', label: '简体中文', note: 'Simplified Chinese' },
+  { code: 'en', label: 'English', note: 'English' },
+];
+const LANG_CODES = UI_LANGS.map((item) => item.code);
+const LANG_ATTR = { zh: 'zh-CN', 'zh-Hant': 'zh-Hant', en: 'en', ja: 'ja', ko: 'ko', es: 'es', fr: 'fr', de: 'de', ru: 'ru', pt: 'pt' };
 const EN = {
   /* 导航 / 框架 */
   '总览': 'Overview',
@@ -548,8 +554,30 @@ const EN_RULES = [
   [/^(.+) 参数$/, (m) => `${m[1]} parameters`],
 ];
 
+function lookupEn(core) {
+  let out = EN[core];
+  if (out == null) {
+    for (const [re, repl] of EN_RULES) {
+      const hit = core.match(re);
+      if (hit) { out = typeof repl === 'function' ? repl(hit) : core.replace(re, repl); break; }
+    }
+  }
+  return out == null ? null : out;
+}
+
+function toHant(text) {
+  const map = window.I18N_HANT || {};
+  let out = '';
+  for (const ch of String(text)) out += map[ch] || ch;
+  const terms = window.I18N_HANT_TERMS || {};
+  Object.keys(terms).forEach((zh) => { out = out.split(zh).join(terms[zh]); });
+  return out;
+}
+
 function translateText(raw) {
-  if (lang.current !== 'en' || raw == null) return raw;
+  if (raw == null) return raw;
+  const code = lang.current;
+  if (code === 'zh') return raw;
   const text = String(raw);
   if (!/[\u4e00-\u9fa5]/.test(text)) return raw;
   const parts = text.match(/^(\s*)([\s\S]*?)(\s*)$/);
@@ -557,11 +585,20 @@ function translateText(raw) {
   const core = parts ? parts[2] : text;
   const tail = parts ? parts[3] : '';
   if (!core) return raw;
-  let out = EN[core];
-  if (out == null) {
-    for (const [re, repl] of EN_RULES) {
-      const hit = core.match(re);
-      if (hit) { out = typeof repl === 'function' ? repl(hit) : core.replace(re, repl); break; }
+  let out = null;
+  if (code === 'zh-Hant') {
+    out = toHant(core);
+  } else if (code === 'en') {
+    out = lookupEn(core);
+  } else {
+    const dict = (window.I18N || {})[code] || {};
+    out = dict[core];
+    if (out == null) out = lookupEn(core);
+    if (out == null) {
+      // 未整句收录时，逐词替换常见界面词
+      let merged = core;
+      Object.keys(dict).sort((a, b) => b.length - a.length).forEach((key) => { merged = merged.split(key).join(dict[key]); });
+      out = merged === core ? null : merged;
     }
   }
   if (out == null) return raw;
@@ -571,11 +608,13 @@ function translateText(raw) {
 const tx = translateText;
 const L = (obj, base) => {
   if (!obj) return '';
-  if (lang.current === 'en') {
-    const en = obj[`${base}_en`];
-    if (en) return en;
-  }
-  return obj[`${base}_zh`] || obj[base] || '';
+  const zh = obj[`${base}_zh`] || obj[base] || '';
+  const en = obj[`${base}_en`] || '';
+  if (lang.current === 'zh') return zh;
+  if (lang.current === 'en') return en || zh;
+  if (lang.current === 'zh-Hant') return toHant(zh);
+  const dict = (window.I18N || {})[lang.current] || {};
+  return dict[zh] || en || zh;
 };
 
 const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'CODE', 'PRE']);
@@ -588,7 +627,7 @@ function canTranslate(node) {
 }
 
 function localize(root = document.body) {
-  if (lang.current !== 'en' || !root) return;
+  if (lang.current === 'zh' || !root) return;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       if (!node.nodeValue || !/[\u4e00-\u9fa5]/.test(node.nodeValue)) return NodeFilter.FILTER_REJECT;
@@ -619,10 +658,17 @@ function currentStyle() {
   return document.documentElement.dataset.style === 'simple' ? 'simple' : 'fancy';
 }
 
+function detectUiLang() {
+  const nav = String(navigator.language || 'en').toLowerCase();
+  if (nav.startsWith('zh')) return nav.includes('tw') || nav.includes('hk') || nav.includes('hant') ? 'zh-Hant' : 'zh';
+  const hit = LANG_CODES.find((code) => code !== 'zh' && code !== 'zh-Hant' && nav.startsWith(code));
+  return hit || 'en';
+}
+
 function setLang(next, opts = {}) {
-  lang.current = next === 'en' ? 'en' : 'zh';
+  lang.current = LANG_CODES.includes(next) ? next : 'zh';
   localStorage.setItem(LANG_KEY, lang.current);
-  document.documentElement.lang = lang.current === 'en' ? 'en' : 'zh-CN';
+  document.documentElement.lang = LANG_ATTR[lang.current] || lang.current;
   if (opts.preview) {
     if ($('#onboard')) renderOnboarding();
     return;
@@ -1155,10 +1201,21 @@ function trainLabel(status) {
 /* ============================================================ 数据 */
 views.data = () => {
   const datasets = S.boot.datasets || [];
+  const builtin = S.boot.builtin || [];
   const modes = S.boot.convert_modes || [];
   const conv = S.convFile;
   return `
     <div class="card">
+      <div class="sec-head">
+        <div><h2>${bilingual('内置离线数据集', 'Built-in offline datasets')}</h2><p>${bilingual('安装包自带，无需联网；四个数据集都超过 1 万条，可自选导入条数', 'Bundled with the app and fully offline; all four datasets have 10,000+ records — choose how many to import')}</p></div>
+        <span class="badge accent">${bilingual('离线', 'Offline')}</span>
+      </div>
+      ${builtin.length ? `<div class="stack" style="gap:10px">${builtin.map(builtinItem).join('')}</div>`
+        : `<div class="empty"><div class="empty-ico">${ICONS.data}</div><strong>${bilingual('内置数据未找到', 'Built-in data not found')}</strong><span>${bilingual('请使用完整安装包，或在构建前运行 scripts/gen_offline_data.py', 'Use the full installer, or run scripts/gen_offline_data.py before building')}</span></div>`}
+      <p class="text-xs muted mt-12">${bilingual('导入条数超过原始条数时会重复采样；重复样本会真实写入 JSONL 训练文件，在预览里可以看到。', 'Importing more than the original count repeats records; the duplicates are really written into the JSONL file and visible in the preview.')}</p>
+    </div>
+
+    <div class="card mt-16">
       <div class="sec-head">
         <div><h2>我的数据集</h2><p>支持 MiniMind 的 JSONL，以及任意 TXT / Markdown 文本</p></div>
         <div class="sec-actions">
@@ -1249,6 +1306,25 @@ function datasetItem(item) {
         <button class="btn btn-ghost btn-sm" data-act="use-dataset" data-name="${esc(item.name)}">${ICONS.play}<span>去训练</span></button>
         <button class="btn btn-ghost btn-sm" data-act="download-dataset" data-name="${esc(item.name)}">${ICONS.download}</button>
         <button class="btn btn-danger btn-sm" data-act="delete-dataset" data-name="${esc(item.name)}">${ICONS.trash}</button>
+      </div>
+    </div>`;
+}
+
+function builtinItem(item) {
+  const tone = { pretrain: 'accent', sft: 'blue', lora: 'violet', dpo: 'warn' }[item.task] || '';
+  return `
+    <div class="dataset-item">
+      <span class="dataset-ico">${ICONS.data}</span>
+      <div class="dataset-main">
+        <div class="dataset-name">${esc(L(item, 'label'))}<span class="badge ${tone}">${fmt.num(item.records)} ${bilingual('条', 'rows')}</span></div>
+        <div class="dataset-meta">
+          <span>${esc(L(item, 'description'))}</span>
+          <span>${fmt.size(item.chars * 3)}</span>
+        </div>
+      </div>
+      <div class="dataset-actions">
+        <input class="input" id="builtin-count-${item.id}" type="number" min="1000" step="1000" value="10000" style="width:104px" aria-label="${bilingual('导入条数', 'Import count')}" />
+        <button class="btn btn-ghost btn-sm" data-act="import-builtin" data-id="${item.id}">${ICONS.download}<span>${bilingual('导入', 'Import')}</span></button>
       </div>
     </div>`;
 }
@@ -2035,9 +2111,8 @@ function settingsUiCard() {
       <div class="setting-row">
         <div class="setting-text"><strong>界面语言</strong><small>只影响按钮、菜单等界面文字</small></div>
         <div class="setting-body">
-          <div class="seg">
-            <button class="seg-item ${lang.current === 'zh' ? 'active' : ''}" data-act="pick-lang" data-lang="zh">中文</button>
-            <button class="seg-item ${lang.current === 'en' ? 'active' : ''}" data-act="pick-lang" data-lang="en">English</button>
+          <div class="lang-grid">
+            ${UI_LANGS.map((item) => `<button class="seg-item ${lang.current === item.code ? 'active' : ''}" data-act="pick-lang" data-lang="${item.code}">${item.label}</button>`).join('')}
           </div>
         </div>
       </div>
@@ -2448,6 +2523,25 @@ const ACTIONS = {
       renderView();
     } catch (err) { toast(err.message, 'err'); }
   },
+  'import-builtin': async (el) => {
+    const id = el.dataset.id;
+    const input = $(`#builtin-count-${id}`);
+    const count = Math.max(1000, Math.min(200000, Number(input && input.value) || 10000));
+    el.disabled = true;
+    try {
+      toast(bilingual(`正在导入内置数据集（${fmt.num(count)} 条）…`, `Importing ${fmt.num(count)} records…`), 'ok', 4000);
+      const res = await apiPost('/api/datasets/import-builtin', { id, count });
+      toast(bilingual(
+        `已导入 ${res.name}：${fmt.num(res.records)} 条${res.repeats ? `，其中重复 ${fmt.num(res.repeats)} 条` : ''}`,
+        `Imported ${res.name}: ${fmt.num(res.records)} rows${res.repeats ? `, ${fmt.num(res.repeats)} duplicated` : ''}`,
+      ), 'ok', 6000);
+      await refreshBoot(['datasets']);
+      renderView();
+    } catch (err) {
+      toast(err.message, 'err');
+      el.disabled = false;
+    }
+  },
   'replay-onboard': () => {
     localStorage.removeItem(ONBOARD_KEY);
     showOnboarding();
@@ -2599,7 +2693,13 @@ window.addEventListener('resize', () => {
 });
 
 /* ============================================================ 后台运行与保活 */
-const bilingual = (zh, en) => (lang.current === 'en' ? en : zh);
+const bilingual = (zh, en) => {
+  if (lang.current === 'zh') return zh;
+  if (lang.current === 'en') return en;
+  if (lang.current === 'zh-Hant') return toHant(zh);
+  const dict = (window.I18N || {})[lang.current] || {};
+  return dict[zh] || en;
+};
 
 function keepAlivePlugin() {
   return (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.KeepAlive) || null;
@@ -2838,13 +2938,11 @@ function renderOnboarding() {
 
       <div class="onboard-section">
         <h3>界面语言</h3>
-        <div class="onboard-options narrow">
-          <button class="onboard-opt ${lang.current === 'zh' ? 'active' : ''}" data-act="pick-lang" data-lang="zh">
-            <strong>中文</strong><small>Simplified Chinese</small>
-          </button>
-          <button class="onboard-opt ${lang.current === 'en' ? 'active' : ''}" data-act="pick-lang" data-lang="en">
-            <strong>English</strong><small>English UI</small>
-          </button>
+        <div class="lang-grid onboard-langs">
+          ${UI_LANGS.map((item) => `
+            <button class="onboard-opt lang-opt ${lang.current === item.code ? 'active' : ''}" data-act="pick-lang" data-lang="${item.code}">
+              <strong>${item.label}</strong><small>${item.note}</small>
+            </button>`).join('')}
         </div>
       </div>
 
@@ -2857,10 +2955,8 @@ function renderOnboarding() {
 async function boot() {
   loadConnection();
   const savedLang = localStorage.getItem(LANG_KEY);
-  lang.current = savedLang === 'en' || savedLang === 'zh'
-    ? savedLang
-    : ((navigator.language || '').toLowerCase().startsWith('en') ? 'en' : 'zh');
-  document.documentElement.lang = lang.current === 'en' ? 'en' : 'zh-CN';
+  lang.current = LANG_CODES.includes(savedLang) ? savedLang : detectUiLang();
+  document.documentElement.lang = LANG_ATTR[lang.current] || lang.current;
   applyStyle(localStorage.getItem(STYLE_KEY) || 'fancy');
   applyTheme(localStorage.getItem('minimind-pro-theme') || 'dark');
   localize();
@@ -2879,9 +2975,9 @@ async function boot() {
   }
   try {
     await refreshBoot();
-    if (!savedLang && S.boot.settings && (S.boot.settings.ui_lang === 'en' || S.boot.settings.ui_lang === 'zh')) {
+    if (!savedLang && S.boot.settings && LANG_CODES.includes(S.boot.settings.ui_lang)) {
       lang.current = S.boot.settings.ui_lang;
-      document.documentElement.lang = lang.current === 'en' ? 'en' : 'zh-CN';
+      document.documentElement.lang = LANG_ATTR[lang.current] || lang.current;
     }
     if (!localStorage.getItem(STYLE_KEY) && S.boot.settings && S.boot.settings.ui_style) {
       applyStyle(S.boot.settings.ui_style);

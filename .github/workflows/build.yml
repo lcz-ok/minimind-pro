@@ -25,6 +25,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install pyinstaller pywebview
 
+      - name: 生成内置离线数据
+        run: python scripts/gen_offline_data.py
+
       - name: 打包可执行程序
         run: |
           pyinstaller --noconfirm --clean --windowed --name MiniMindPro `
@@ -63,6 +66,7 @@ jobs:
       - name: 构建 Web 资源并同步 Android 工程
         working-directory: mobile
         run: |
+          python3 ../scripts/gen_offline_data.py
           npm ci
           npm run sync:android
 
@@ -76,6 +80,15 @@ jobs:
         run: |
           mkdir -p artifacts
           cp mobile/android/app/build/outputs/apk/debug/app-debug.apk "artifacts/MiniMindPro-${{ github.ref_name }}-android.apk"
+
+      - name: 检查安装包体积（不少于 100 MB）
+        run: |
+          size=$(stat -c%s artifacts/*.apk)
+          echo "APK 体积：$size 字节"
+          if [ "$size" -lt 104857600 ]; then
+            echo "::error::APK 小于 100 MB，请确认内置离线数据已生成"
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
@@ -96,6 +109,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install pyinstaller
+
+      - name: 生成内置离线数据
+        run: python scripts/gen_offline_data.py
 
       - name: 打包可执行程序
         run: |
@@ -135,6 +151,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: 生成内置离线数据
+        run: python3 scripts/gen_offline_data.py
 
       - name: 安装打包依赖
         run: |

@@ -16,6 +16,7 @@ dist/
 *.spec
 
 # 前端 / 移动端
+webui/data/builtin/
 mobile/node_modules/
 mobile/www/
 mobile/android/.gradle/

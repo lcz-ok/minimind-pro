@@ -524,6 +524,74 @@ _SAMPLE_TEXT = """MiniMind Pro 示例文本
 """
 
 
+def builtin_manifest() -> dict:
+    """读取随安装包内置的离线数据集清单。"""
+    path = os.path.join(paths.webui_dir(), "data", "builtin", "manifest.json")
+    if not os.path.isfile(path):
+        return {"datasets": []}
+    with open(path, "r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def builtin_listing() -> list:
+    manifest = builtin_manifest()
+    return [
+        {
+            "id": item.get("id", ""),
+            "label_zh": item.get("label_zh", ""),
+            "label_en": item.get("label_en", ""),
+            "task": item.get("task", ""),
+            "description_zh": item.get("description_zh", ""),
+            "description_en": item.get("description_en", ""),
+            "records": item.get("records", 0),
+            "chars": item.get("chars", 0),
+            "shards": len(item.get("shards") or []),
+        }
+        for item in manifest.get("datasets") or []
+    ]
+
+
+def import_builtin(dataset_id: str, count: int = 10000) -> dict:
+    """按用户选择的条数导入内置数据；条数超过原始数量时重复采样。"""
+    manifest = builtin_manifest()
+    dataset = next((item for item in manifest.get("datasets") or [] if item.get("id") == dataset_id), None)
+    if not dataset:
+        raise ValueError("内置数据集不存在")
+    want = max(1, min(200000, int(count or 10000)))
+    root = os.path.join(paths.webui_dir(), "data", "builtin")
+    lines = []
+    for shard in dataset.get("shards") or []:
+        if len(lines) >= want:
+            break
+        target = os.path.join(root, shard.get("file", ""))
+        if not os.path.isfile(target):
+            continue
+        with open(target, "r", encoding="utf-8") as fh:
+            for line in fh:
+                if len(lines) >= want:
+                    break
+                line = line.strip()
+                if line:
+                    lines.append(line)
+    unique = len(lines)
+    if not unique:
+        raise ValueError("内置数据集为空，请重新安装完整版本")
+    if want > unique:
+        lines.extend(lines[index % unique] for index in range(unique, want))
+    path = _unique_path(f"builtin_{dataset_id}_{want}.jsonl")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    info = inspect_file(path)
+    info.update({
+        "name": os.path.basename(path),
+        "builtin": dataset_id,
+        "requested": want,
+        "unique": unique,
+        "repeats": max(0, want - unique),
+    })
+    return info
+
+
 def _sample_payload(kind: str):
     if kind == "pretrain":
         return [{"text": text} for text in _SAMPLE_PRETRAIN]

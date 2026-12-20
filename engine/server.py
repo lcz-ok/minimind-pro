@@ -178,6 +178,7 @@ class Handler(BaseHTTPRequestHandler):
                 "settings": cfg,
                 "minimind": _minimind_info(cfg),
                 "datasets": datasets.listing(),
+                "builtin": datasets.builtin_listing(),
                 "templates": trainer.MANAGER.template_list(),
                 "artifacts": artifacts.listing(),
                 "train": trainer.MANAGER.snapshot(0),
@@ -204,6 +205,8 @@ class Handler(BaseHTTPRequestHandler):
                     "python": envcheck.resolve_python(cfg.get("python_path", ""))}
         if path == "/api/datasets":
             return {"datasets": datasets.listing()}
+        if path == "/api/builtin":
+            return {"datasets": datasets.builtin_listing()}
         if path == "/api/datasets/preview":
             name = (qs.get("name") or [""])[0]
             limit = int((qs.get("limit") or ["10"])[0])
@@ -270,6 +273,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/datasets/import":
             body = self._json_body()
             return datasets.import_file(body.get("path") or "")
+        if path == "/api/datasets/import-builtin":
+            body = self._json_body()
+            return datasets.import_builtin(body.get("id") or "", body.get("count") or 10000)
         if path == "/api/datasets/upload":
             name = (qs.get("name") or ["dataset.jsonl"])[0]
             data = self._read_body()

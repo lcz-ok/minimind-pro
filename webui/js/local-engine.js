@@ -9,7 +9,7 @@
  *   - 接口：/api/* 与电脑端保持一致，界面代码无需分流
  * ============================================================ */
 const LocalEngine = (() => {
-  const VERSION = '6.0.0';
+  const VERSION = '7.0.0';
   const DB_NAME = 'minimind-pro-local';
   const DB_VERSION = 1;
   const SETTINGS_KEY = 'minimind-pro-local-settings';
@@ -63,6 +63,9 @@ const LocalEngine = (() => {
     P('use_wandb', '--use_wandb', '启用 W&B 记录', 'bool', false, 'advanced'),
     P('use_compile', '--use_compile', 'torch.compile 加速', 'bool', false, 'advanced'),
   ];
+
+  const MAX_RECORDS_PARAM = P('max_records', '--max_records', '训练条数', 'int', 10000, 'basic',
+    '选择本次训练使用的样本条数；超过数据集条数时会重复采样，重复样本会写入训练文件', { min: 1, max: 200000, step: 1000 });
 
   const TEMPLATES = [
     {
@@ -571,6 +574,60 @@ const LocalEngine = (() => {
     throw new Error(`未知的示例类型：${kind}`);
   }
 
+  /* ------------------------------------------------------------ 内置离线数据 */
+  let builtinManifest = null;
+
+  async function loadBuiltinManifest() {
+    if (builtinManifest) return builtinManifest;
+    const res = await fetch('/data/builtin/manifest.json', { cache: 'force-cache' });
+    if (!res.ok) throw new Error('内置数据集缺失，请安装完整版本');
+    builtinManifest = await res.json();
+    return builtinManifest;
+  }
+
+  async function builtinList() {
+    const manifest = await loadBuiltinManifest();
+    return manifest.datasets.map((item) => ({
+      id: item.id,
+      label_zh: item.label_zh,
+      label_en: item.label_en,
+      task: item.task,
+      description_zh: item.description_zh,
+      description_en: item.description_en || '',
+      records: item.records,
+      chars: item.chars,
+      shards: item.shards.length,
+    }));
+  }
+
+  async function importBuiltin(id, count) {
+    const manifest = await loadBuiltinManifest();
+    const dataset = manifest.datasets.find((item) => item.id === id);
+    if (!dataset) throw new Error('内置数据集不存在');
+    const want = Math.max(1, Math.min(200000, Number(count) || 10000));
+    const records = [];
+    for (const shard of dataset.shards) {
+      if (records.length >= want) break;
+      const res = await fetch(`/data/builtin/${shard.file}`, { cache: 'force-cache' });
+      if (!res.ok) throw new Error('读取内置数据失败，请重新安装应用');
+      const text = await res.text();
+      for (const line of text.split('\n')) {
+        if (records.length >= want) break;
+        if (!line.trim()) continue;
+        try { records.push(JSON.parse(line)); } catch { /* 跳过坏行 */ }
+      }
+    }
+    if (!records.length) throw new Error('内置数据集为空');
+    const unique = records.length;
+    if (want > unique) {
+      const base = records.slice();
+      for (let i = unique; i < want; i += 1) records.push(base[i % unique]);
+    }
+    const name = `builtin_${dataset.id}_${want}.jsonl`;
+    const saved = await saveDataset(name, toJsonl(records));
+    return { ...saved, builtin: dataset.id, requested: want, unique, repeats: Math.max(0, want - unique) };
+  }
+
   /* ------------------------------------------------------------ 模型与训练 */
   const TAG_LABEL = { pretrain: '预训练权重', full_sft: 'SFT 权重', lora: 'LoRA 权重', dpo: 'DPO 权重', rlhf: 'RLHF 权重', checkpoint: '训练断点', other: '权重文件' };
 
@@ -583,7 +640,7 @@ const LocalEngine = (() => {
   function templateList() {
     return TEMPLATES.map((tpl) => ({
       id: tpl.id, label: tpl.label, tagline: tpl.tagline, save_weight: tpl.save_weight,
-      params: tpl.params.map((p) => ({
+      params: [MAX_RECORDS_PARAM, ...tpl.params].map((p) => ({
         ...p,
         default: tpl.overrides && p.key in tpl.overrides ? tpl.overrides[p.key] : p.default,
       })),
@@ -684,30 +741,26 @@ const LocalEngine = (() => {
     };
   }
 
+  function encodeIds(text, model, limit) {
+    const size = Math.min(text.length, limit);
+    const ids = new Int32Array(size);
+    let count = 0;
+    for (let i = 0; i < size; i += 1) {
+      const id = model.index.get(text[i]);
+      if (id != null) ids[count++] = id;
+    }
+    return ids.subarray(0, count);
+  }
+
   function sampleSequences(corpusText, corpus, task) {
-    const text = corpusText.slice(0, 48000);
-    const model = makeModel(text);
-    const ids = [];
-    for (const ch of text) {
-      const id = model.index.get(ch);
-      if (id != null) ids.push(id);
-    }
-    const pairs = [];
-    for (let i = model.ctx; i < ids.length; i += 1) {
-      pairs.push([ids.slice(i - model.ctx, i), ids[i]]);
-    }
-    const negativePairs = [];
+    // 词表从语料前 24 万字符统计，训练样本则在全部语料中随机抽取
+    const model = makeModel(corpusText.slice(0, 240000));
+    const ids = encodeIds(corpusText, model, 4000000);
+    let negativeIds = new Int32Array(0);
     if (task === 'dpo' && corpus.negatives) {
-      const negIds = [];
-      for (const ch of corpus.negatives.slice(0, 16000)) {
-        const id = model.index.get(ch);
-        if (id != null) negIds.push(id);
-      }
-      for (let i = model.ctx; i < negIds.length; i += 1) {
-        negativePairs.push([negIds.slice(i - model.ctx, i), negIds[i]]);
-      }
+      negativeIds = encodeIds(corpus.negatives, model, 1500000);
     }
-    return { model, pairs, negativePairs };
+    return { model, ids, negativeIds };
   }
 
   function forward(model, ctxIds) {
@@ -901,15 +954,25 @@ const LocalEngine = (() => {
     const merged = mergedParams(task, params);
     const { records } = parseRecords(dataset.text);
     if (!records.length) throw new Error('训练数据无法读取：请检查是否为 JSONL 格式');
-    const corpus = buildCorpus(records, task);
+    const wanted = Math.max(1, Math.min(200000, Number(merged.max_records) || records.length));
+    const unique = records.length;
+    let useRecords;
+    if (wanted <= unique) {
+      useRecords = records.slice(0, wanted);
+    } else {
+      useRecords = new Array(wanted);
+      for (let i = 0; i < wanted; i += 1) useRecords[i] = records[i % unique];
+    }
+    const repeats = Math.max(0, wanted - unique);
+    const corpus = buildCorpus(useRecords, task);
     if (corpus.text.length < 40) throw new Error('有效文本太少，建议至少 40 个字符');
     const sampled = sampleSequences(corpus.text, corpus, task);
-    if (sampled.pairs.length < 8) throw new Error('有效训练样本太少，换一个更大的数据集');
+    if (sampled.ids.length < 8) throw new Error('有效训练样本太少，换一个更大的数据集');
 
     const epochs = Math.max(1, Math.min(100, Number(merged.epochs) || 1));
     const batch = Math.max(1, Math.min(16, Number(merged.batch_size) || 8));
     const lr = Math.max(1e-5, Math.min(0.05, Number(merged.learning_rate) || 5e-4));
-    const stepsPerEpoch = Math.max(1, Math.ceil(sampled.pairs.length / batch));
+    const stepsPerEpoch = Math.max(1, Math.ceil(sampled.ids.length / batch));
     const totalSteps = Math.min(1200, stepsPerEpoch * epochs);
     const logEvery = Math.max(1, Math.min(50, Number(merged.log_interval) || 100, totalSteps));
 
@@ -917,10 +980,11 @@ const LocalEngine = (() => {
       status: 'running', task, started: now(), ended: 0, metrics: [], logs: [], seq: 0,
       hint: '', stopRequested: false, model: sampled.model, tokensSeen: 0,
       progress: { epoch: 1, epochs, step: 0, iters: totalSteps, percent: 0 },
-      cmd: ['手机本机引擎', '--task', task, '--data', dataset.name, '--epochs', String(epochs), '--batch_size', String(batch)],
+      cmd: ['手机本机引擎', '--task', task, '--data', dataset.name, '--max_records', String(wanted), '--epochs', String(epochs)],
     });
     const saveEvery = Math.max(20, Math.min(Number(merged.save_interval) || 1000, Math.max(20, Math.floor(totalSteps / 2))));
-    appendLog(`$ 本机训练 · ${tpl.label} · ${dataset.name}（${sampled.pairs.length} 个字符样本）`);
+    appendLog(`$ 本机训练 · ${tpl.label} · ${dataset.name}`);
+    appendLog(`训练条数：${wanted} 条（数据集共 ${unique} 条${repeats ? `，重复采样 ${repeats} 条` : '，无重复'}）`);
     appendLog(`设备：手机 CPU · 词表 ${sampled.model.vocab.length} 字符 · 上下文 ${sampled.model.ctx} · 隐藏层 ${sampled.model.hidden}`);
     appendLog('提示：所有训练数据与权重都留在手机本地，不会上传云端。');
 
@@ -928,6 +992,13 @@ const LocalEngine = (() => {
     const state = { step: 0, seen: 0, loss: 0, lastLog: 0, lastSave: 0 };
     RUN.state = state;
     RUN.qa = corpus.qa;
+    const ctxBuf = new Array(sampled.model.ctx);
+    const pickSample = (negative) => {
+      const pool = negative ? sampled.negativeIds : sampled.ids;
+      const pos = sampled.model.ctx + Math.floor(Math.random() * (pool.length - sampled.model.ctx));
+      for (let c = 0; c < sampled.model.ctx; c += 1) ctxBuf[c] = pool[pos - sampled.model.ctx + c];
+      return pool[pos];
+    };
     const pump = () => {
       if (RUN.status !== 'running') return;
       const deadline = performance.now() + 14;
@@ -936,12 +1007,11 @@ const LocalEngine = (() => {
         guard += 1;
         let batchLoss = 0;
         for (let b = 0; b < batch; b += 1) {
-          const isNegative = task === 'dpo' && sampled.negativePairs.length && Math.random() < 0.35;
-          const pool = isNegative ? sampled.negativePairs : sampled.pairs;
-          const pair = pool[Math.floor(Math.random() * pool.length)];
-          forward(sampled.model, pair[0]);
-          batchLoss += -Math.log(Math.max(sampled.model.probs[pair[1]], 1e-9));
-          backward(sampled.model, pair[0], pair[1], isNegative ? -0.3 : 1);
+          const isNegative = task === 'dpo' && sampled.negativeIds.length && Math.random() < 0.35;
+          const target = pickSample(isNegative);
+          forward(sampled.model, ctxBuf);
+          batchLoss += -Math.log(Math.max(sampled.model.probs[target], 1e-9));
+          backward(sampled.model, ctxBuf, target, isNegative ? -0.3 : 1);
           state.seen += 1;
         }
         clipGradients(sampled.model, Number(merged.grad_clip) || 1);
@@ -1247,6 +1317,7 @@ const LocalEngine = (() => {
       settings: loadSettings(),
       minimind: { valid: true, root: '手机本机引擎（内置）', has_tokenizer: true },
       datasets: datasetListing(),
+      builtin: await builtinList().catch(() => []),
       templates: templateList(),
       artifacts: artifactListing(),
       train: trainingSnapshot(0),
@@ -1276,6 +1347,7 @@ const LocalEngine = (() => {
     if (pathname === '/api/bootstrap') return bootstrap();
     if (pathname === '/api/env') return { env: await environment(), minimind: { valid: true, root: '手机本机引擎（内置）', has_tokenizer: true }, python: 'JS' };
     if (pathname === '/api/datasets') return { datasets: datasetListing() };
+    if (pathname === '/api/builtin') return { datasets: await builtinList() };
     if (pathname === '/api/datasets/preview') {
       const name = query.get('name') || '';
       const record = cache.datasets.get(name);
@@ -1370,8 +1442,10 @@ const LocalEngine = (() => {
       if (existed) await dbDelete('datasets', name);
       return { deleted: existed };
     }
-    if (pathname === '/api/datasets/sample') {
-      const kind = payload.kind || 'pretrain';
+    if (pathname === '/api/datasets/import-builtin') {
+      return importBuiltin(String(payload.id || ''), payload.count);
+    }
+    if (pathname === '/api/datasets/sample') {      const kind = payload.kind || 'pretrain';
       const spec = DATA_FORMATS.find((item) => item.id === kind);
       if (!spec) throw new Error('未知的示例类型');
       const saved = await saveDataset(spec.file, samplePayload(kind));
