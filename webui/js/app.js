@@ -991,6 +991,10 @@ const S = {
   trainStatus: 'idle',
   chat: { messages: [], generating: false, eventSeq: 0, loaded: false, model: '' },
   envLoaded: false,
+  net: null,
+  netTopic: 'code',
+  netKeyword: '',
+  netLimit: 2000,
 };
 
 const NAV = [
@@ -1201,17 +1205,22 @@ function trainLabel(status) {
 /* ============================================================ 数据 */
 views.data = () => {
   const datasets = S.boot.datasets || [];
-  const builtin = S.boot.builtin || [];
+  const online = S.boot.online || { github: [], modelscope: [] };
   const modes = S.boot.convert_modes || [];
   const conv = S.convFile;
   return `
     <div class="card">
       <div class="sec-head">
-        <div><h2>${bilingual('内置离线数据集', 'Built-in offline datasets')}</h2><p>${bilingual('安装包自带，无需联网；四个数据集都超过 1 万条，可自选导入条数', 'Bundled with the app and fully offline; all four datasets have 10,000+ records — choose how many to import')}</p></div>
-        <span class="badge accent">${bilingual('离线', 'Offline')}</span>
+        <div><h2>${bilingual('在线数据集', 'Online datasets')}</h2><p>${bilingual('安装包已恢复常规体积，训练文件放在 GitHub；需要时下载到应用内部目录，下载完即可离线训练', 'The installer is back to a normal size — training files live on GitHub and are downloaded into the app on demand, then work offline')}</p></div>
+        <span class="badge accent">${bilingual('按需下载', 'On demand')}</span>
       </div>
-      ${builtin.length ? `<div class="stack" style="gap:10px">${builtin.map(builtinItem).join('')}</div>`
-        : `<div class="empty"><div class="empty-ico">${ICONS.data}</div><strong>${bilingual('内置数据未找到', 'Built-in data not found')}</strong><span>${bilingual('请使用完整安装包，或在构建前运行 scripts/gen_offline_data.py', 'Use the full installer, or run scripts/gen_offline_data.py before building')}</span></div>`}
+      <h4>${bilingual('GitHub 托管训练集', 'Datasets hosted on GitHub')}</h4>
+      ${online.github.length ? `<div class="stack" style="gap:10px">${online.github.map((item) => onlineItem(item, 'github')).join('')}</div>`
+        : `<div class="empty"><div class="empty-ico">${ICONS.data}</div><strong>${bilingual('在线数据未就绪', 'Online catalog unavailable')}</strong><span>${bilingual('请检查网络后刷新', 'Check the network and refresh')}</span></div>`}
+      <h4 class="mt-16">${bilingual('魔塔社区 · 原版作者数据', 'ModelScope · official author data')}</h4>
+      <p class="text-xs muted">${bilingual('来源：gongjy/minimind_dataset。只读取前 N 条，不会下载整个大文件。', 'Source: gongjy/minimind_dataset. Only the first N rows are read — the whole huge file is never downloaded.')}</p>
+      ${online.modelscope.length ? `<div class="stack" style="gap:10px">${online.modelscope.map((item) => onlineItem(item, 'modelscope')).join('')}</div>`
+        : `<div class="empty"><div class="empty-ico">${ICONS.data}</div><strong>${bilingual('魔塔数据未就绪', 'ModelScope catalog unavailable')}</strong></div>`}
       <p class="text-xs muted mt-12">${bilingual('导入条数超过原始条数时会重复采样；重复样本会真实写入 JSONL 训练文件，在预览里可以看到。', 'Importing more than the original count repeats records; the duplicates are really written into the JSONL file and visible in the preview.')}</p>
     </div>
 
@@ -1310,21 +1319,23 @@ function datasetItem(item) {
     </div>`;
 }
 
-function builtinItem(item) {
+function onlineItem(item, source) {
   const tone = { pretrain: 'accent', sft: 'blue', lora: 'violet', dpo: 'warn' }[item.task] || '';
+  const sizeText = item.records
+    ? `${fmt.num(item.records)} ${bilingual('条', 'rows')}`
+    : (item.size ? `≈ ${fmt.size(item.size)}` : '');
   return `
     <div class="dataset-item">
-      <span class="dataset-ico">${ICONS.data}</span>
+      <span class="dataset-ico">${ICONS.download}</span>
       <div class="dataset-main">
-        <div class="dataset-name">${esc(L(item, 'label'))}<span class="badge ${tone}">${fmt.num(item.records)} ${bilingual('条', 'rows')}</span></div>
+        <div class="dataset-name">${esc(L(item, 'label'))}<span class="badge ${tone}">${esc(String(item.task || '').toUpperCase())}</span><span class="badge">${sizeText}</span></div>
         <div class="dataset-meta">
           <span>${esc(L(item, 'description'))}</span>
-          <span>${fmt.size(item.chars * 3)}</span>
         </div>
       </div>
       <div class="dataset-actions">
-        <input class="input" id="builtin-count-${item.id}" type="number" min="1000" step="1000" value="10000" style="width:104px" aria-label="${bilingual('导入条数', 'Import count')}" />
-        <button class="btn btn-ghost btn-sm" data-act="import-builtin" data-id="${item.id}">${ICONS.download}<span>${bilingual('导入', 'Import')}</span></button>
+        <input class="input" id="online-count-${esc(item.key)}" type="number" min="100" step="100" value="10000" style="width:104px" aria-label="${bilingual('导入条数', 'Import count')}" />
+        <button class="btn btn-ghost btn-sm" data-act="import-online" data-source="${esc(source)}" data-id="${esc(item.id)}" data-key="${esc(item.key)}">${ICONS.download}<span>${bilingual('下载并导入', 'Download')}</span></button>
       </div>
     </div>`;
 }
@@ -1448,6 +1459,8 @@ function ensureParams() {
 
 views.train = () => {
   const templates = S.boot.templates || [];
+  const online = S.boot.online || {};
+  const netTopics = online.network_topics || [];
   const template = taskTemplate();
   const params = ensureParams();
   const groupNames = { basic: '基础参数', model: '模型结构', advanced: '进阶设置' };
@@ -1457,7 +1470,29 @@ views.train = () => {
   const running = train.status === 'running' || train.status === 'stopping';
 
   return `
-    <div class="task-grid">
+    <div class="card">
+      <div class="sec-head">
+        <div><h2>${bilingual('网络训练', 'Network training')}</h2><p>${bilingual('选择主题，自动去 GitHub / GitCode / Gitee 搜索公开代码与文档，生成可训练的预训练语料', 'Pick a topic — public code and docs are collected from GitHub / GitCode / Gitee into a training corpus')}</p></div>
+        <span class="badge accent">${bilingual('联网', 'Online')}</span>
+      </div>
+      <div class="row">
+        <select class="select" id="net-topic" style="width:170px" aria-label="${bilingual('训练主题', 'Topic')}">
+          ${netTopics.map((item) => `<option value="${esc(item.id)}" ${S.netTopic === item.id ? 'selected' : ''}>${esc(L(item, 'label'))}</option>`).join('')}
+        </select>
+        <input class="input" id="net-keyword" placeholder="${bilingual('自定义关键词（可选，例如 Rust 异步）', 'Custom keywords (optional)')}" style="flex:1;min-width:180px" value="${esc(S.netKeyword)}" />
+        <input class="input" id="net-limit" type="number" min="200" max="20000" step="200" value="${esc(S.netLimit)}" style="width:120px" aria-label="${bilingual('目标条数', 'Record count')}" />
+        <button class="btn" data-act="net-fetch">${ICONS.spark}<span>${bilingual('抓取并生成训练集', 'Fetch and build dataset')}</span></button>
+      </div>
+      <div class="row mt-12">
+        <label class="row text-sm" style="gap:6px"><input type="checkbox" id="net-src-github" checked /> GitHub</label>
+        <label class="row text-sm" style="gap:6px"><input type="checkbox" id="net-src-gitcode" checked /> GitCode</label>
+        <label class="row text-sm" style="gap:6px"><input type="checkbox" id="net-src-gitee" checked /> Gitee</label>
+        <span class="text-xs muted">${bilingual('生成后会自动切换到「预训练」任务，并选中新数据集', 'After building, the task switches to Pre-train with the new dataset selected')}</span>
+      </div>
+      ${S.net ? `<div class="hint-box ${S.net.error ? 'error' : 'info'} mt-12">${ICONS.info}<span>${S.net.lines.map((line) => esc(line)).join('<br>')}</span></div>` : ''}
+    </div>
+
+    <div class="task-grid mt-16">
       ${templates.map((item) => `
         <div class="task-card ${S.task === item.id ? 'active' : ''}" data-act="select-task" data-task="${item.id}">
           <div class="task-ico">${ICONS[item.id === 'pretrain' ? 'data' : item.id === 'sft' ? 'train' : item.id === 'lora' ? 'bolt' : 'spark']}</div>
@@ -2392,6 +2427,45 @@ const ACTIONS = {
       } catch (err) { toast(err.message, 'err'); }
     });
   },
+  'net-fetch': async (el) => {
+    const topicEl = $('#net-topic');
+    const keywordEl = $('#net-keyword');
+    const limitEl = $('#net-limit');
+    const keyword = keywordEl ? keywordEl.value.trim() : '';
+    const limit = Math.max(200, Math.min(20000, Number(limitEl && limitEl.value) || 2000));
+    const sources = ['github', 'gitcode', 'gitee'].filter((id) => {
+      const box = $(`#net-src-${id}`);
+      return !box || box.checked;
+    });
+    if (!sources.length) { toast(bilingual('至少选择一个来源', 'Pick at least one source'), 'err'); return; }
+    S.netKeyword = keyword;
+    S.netLimit = limit;
+    S.netTopic = topicEl ? topicEl.value : 'code';
+    el.disabled = true;
+    toast(bilingual('正在搜索并抓取公开文本，可能需要几十秒…', 'Searching and downloading public text…'), 'ok', 8000);
+    try {
+      const res = await apiPost('/api/network/fetch', {
+        topic: S.netTopic, keyword, limit, sources,
+      });
+      const lines = res.sources.map((item) => {
+        const mark = item.status === 'ok' ? '✓' : item.status === 'empty' ? '·' : '✕';
+        return `${mark} ${item.label}：${item.message}`;
+      });
+      lines.push(bilingual(`已生成 ${res.name}：${fmt.num(res.records)} 条`, `Built ${res.name}: ${fmt.num(res.records)} rows`));
+      lines.push(bilingual('已切换到「预训练」任务并选中该数据集', 'Switched to Pre-train with the new dataset selected'));
+      S.net = { lines, error: false };
+      S.task = 'pretrain';
+      S.params = {};
+      ensureParams().data_path = res.name;
+      await refreshBoot(['datasets']);
+      renderView();
+      toast(bilingual(`网络训练数据已就绪：${fmt.num(res.records)} 条`, `Dataset ready: ${fmt.num(res.records)} rows`), 'ok', 6000);
+    } catch (err) {
+      S.net = { lines: [err.message], error: true };
+      renderView();
+      toast(err.message, 'err', 7000);
+    }
+  },
   'select-task': (el) => {
     S.task = el.dataset.task;
     S.params = {};
@@ -2523,14 +2597,17 @@ const ACTIONS = {
       renderView();
     } catch (err) { toast(err.message, 'err'); }
   },
-  'import-builtin': async (el) => {
+  'import-online': async (el) => {
+    const source = el.dataset.source;
     const id = el.dataset.id;
-    const input = $(`#builtin-count-${id}`);
-    const count = Math.max(1000, Math.min(200000, Number(input && input.value) || 10000));
+    const input = $(`#online-count-${el.dataset.key}`);
+    const count = Math.max(100, Math.min(200000, Number(input && input.value) || 10000));
     el.disabled = true;
     try {
-      toast(bilingual(`正在导入内置数据集（${fmt.num(count)} 条）…`, `Importing ${fmt.num(count)} records…`), 'ok', 4000);
-      const res = await apiPost('/api/datasets/import-builtin', { id, count });
+      toast(source === 'github'
+        ? bilingual('正在从 GitHub 下载并解压…', 'Downloading and unpacking from GitHub…')
+        : bilingual('正在从魔塔社区读取前 N 条…', 'Reading the first N rows from ModelScope…'), 'ok', 8000);
+      const res = await apiPost('/api/datasets/download-online', { source, id, count });
       toast(bilingual(
         `已导入 ${res.name}：${fmt.num(res.records)} 条${res.repeats ? `，其中重复 ${fmt.num(res.repeats)} 条` : ''}`,
         `Imported ${res.name}: ${fmt.num(res.records)} rows${res.repeats ? `, ${fmt.num(res.repeats)} duplicated` : ''}`,
@@ -2538,7 +2615,7 @@ const ACTIONS = {
       await refreshBoot(['datasets']);
       renderView();
     } catch (err) {
-      toast(err.message, 'err');
+      toast(err.message, 'err', 7000);
       el.disabled = false;
     }
   },

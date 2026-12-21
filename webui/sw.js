@@ -1,5 +1,5 @@
 /* MiniMind Pro — 离线壳缓存：只缓存界面资源，接口一律走网络 */
-const CACHE = 'minimind-pro-v7.0.0';
+const CACHE = 'minimind-pro-v8.0.0';
 const ASSETS = [
   '/',
   '/index.html',
@@ -25,7 +25,8 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.pathname.startsWith('/api/')) return;
+  // 只缓存本站界面资源；GitHub / 魔塔等在线数据必须走真实网络，不能读缓存
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
   event.respondWith(
     caches.match(event.request).then((cached) => cached || fetch(event.request).then((res) => {
       const copy = res.clone();

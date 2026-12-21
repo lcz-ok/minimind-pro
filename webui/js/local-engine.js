@@ -9,7 +9,7 @@
  *   - 接口：/api/* 与电脑端保持一致，界面代码无需分流
  * ============================================================ */
 const LocalEngine = (() => {
-  const VERSION = '7.0.0';
+  const VERSION = '8.0.0';
   const DB_NAME = 'minimind-pro-local';
   const DB_VERSION = 1;
   const SETTINGS_KEY = 'minimind-pro-local-settings';
@@ -395,6 +395,12 @@ const LocalEngine = (() => {
       if (rec.text != null) chars += String(rec.text).length;
       else if (Array.isArray(rec.conversations)) {
         rec.conversations.forEach((msg) => { chars += String((msg || {}).content || '').length; });
+      } else if (rec.chosen || rec.rejected) {
+        ['chosen', 'rejected'].forEach((key) => {
+          (Array.isArray(rec[key]) ? rec[key] : []).forEach((msg) => {
+            chars += String((msg || {}).content || '').length;
+          });
+        });
       }
     });
     const format = records.length ? detectFormat(records) : 'unknown';
@@ -574,58 +580,414 @@ const LocalEngine = (() => {
     throw new Error(`未知的示例类型：${kind}`);
   }
 
-  /* ------------------------------------------------------------ 内置离线数据 */
-  let builtinManifest = null;
+  /* ------------------------------------------------------------ 在线数据集 */
+  const GITHUB_REPO = 'lcz-ok/minimind-pro';
+  const GITHUB_BASE = `https://raw.githubusercontent.com/${GITHUB_REPO}/datasets-v1`;
+  const GITHUB_MIRROR = `https://cdn.jsdelivr.net/gh/${GITHUB_REPO}@datasets-v1`;
+  const MODELSCOPE_BASE = 'https://www.modelscope.cn/datasets/gongjy/minimind_dataset/resolve/master';
 
-  async function loadBuiltinManifest() {
-    if (builtinManifest) return builtinManifest;
-    const res = await fetch('/data/builtin/manifest.json', { cache: 'force-cache' });
-    if (!res.ok) throw new Error('内置数据集缺失，请安装完整版本');
-    builtinManifest = await res.json();
-    return builtinManifest;
+  const ONLINE_GITHUB = [
+    {
+      id: 'pretrain', key: 'gh_pretrain', label_zh: '预训练语料', label_en: 'Pre-training corpus',
+      task: 'pretrain', records: 120000,
+      description_zh: '12 万条中文语料，从零学习语言规律', description_en: '120k Chinese records for training from scratch',
+    },
+    {
+      id: 'sft', key: 'gh_sft', label_zh: '对话微调数据', label_en: 'Instruction-tuning data',
+      task: 'sft', records: 12000,
+      description_zh: '1.2 万条多轮问答，教会模型按指令回答', description_en: '12k multi-turn dialogues for instruction tuning',
+    },
+    {
+      id: 'lora', key: 'gh_lora', label_zh: 'LoRA 风格数据', label_en: 'LoRA style data',
+      task: 'lora', records: 12000,
+      description_zh: '1.2 万条风格样本，低成本定制说话方式', description_en: '12k style samples for low-cost LoRA tuning',
+    },
+    {
+      id: 'dpo', key: 'gh_dpo', label_zh: 'DPO 偏好数据', label_en: 'DPO preference data',
+      task: 'dpo', records: 12000,
+      description_zh: '1.2 万条“好回答 / 坏回答”偏好对', description_en: '12k chosen / rejected preference pairs',
+    },
+  ].map((item) => ({
+    ...item,
+    url: `${GITHUB_BASE}/${item.id}.jsonl.gz`,
+    mirror: `${GITHUB_MIRROR}/${item.id}.jsonl.gz`,
+  }));
+
+  const ONLINE_MODELSCOPE = [
+    {
+      id: 'pretrain_t2t_mini', key: 'ms_pretrain', file: 'pretrain_t2t_mini.jsonl',
+      label_zh: '预训练语料 Mini（原版）', label_en: 'Pre-train Mini (official)',
+      task: 'pretrain', size: 1241043656,
+      description_zh: '原版作者的精简预训练数据，只读取前 N 条', description_en: 'Official compact pre-training data; only the first N rows are read',
+    },
+    {
+      id: 'sft_t2t_mini', key: 'ms_sft', file: 'sft_t2t_mini.jsonl',
+      label_zh: '对话微调 Mini（原版）', label_en: 'SFT Mini (official)',
+      task: 'sft', size: 1739201170,
+      description_zh: '原版作者的精简对话数据，只读取前 N 条', description_en: 'Official compact SFT data; only the first N rows are read',
+    },
+    {
+      id: 'dpo', key: 'ms_dpo', file: 'dpo.jsonl',
+      label_zh: 'DPO 偏好数据（原版）', label_en: 'DPO preference data (official)',
+      task: 'dpo', size: 53653322,
+      description_zh: '原版偏好对齐数据，约 53 MB', description_en: 'Official preference pairs, about 53 MB',
+    },
+    {
+      id: 'lora_identity', key: 'ms_lora_identity', file: 'lora_identity.jsonl',
+      label_zh: 'LoRA 身份数据（原版）', label_en: 'LoRA identity data (official)',
+      task: 'sft', size: 22698,
+      description_zh: '教模型认识自己的身份，体积很小', description_en: 'Teaches the model its identity; tiny file',
+    },
+    {
+      id: 'lora_exam', key: 'ms_lora_exam', file: 'lora_exam.jsonl',
+      label_zh: 'LoRA 考试数据（原版）', label_en: 'LoRA exam data (official)',
+      task: 'sft', size: 24650716,
+      description_zh: '原版考试题库对话，约 24 MB', description_en: 'Official exam dialogues, about 24 MB',
+    },
+  ];
+
+  const NET_TOPICS = [
+    { id: 'code', label_zh: '代码', label_en: 'Code', query_gh: 'language:Python stars:>1000', query_other: 'Python', exts: ['.py', '.js', '.ts', '.java', '.c', '.cpp', '.go', '.rs', '.md'] },
+    { id: 'web', label_zh: '前端', label_en: 'Frontend', query_gh: 'language:JavaScript stars:>2000', query_other: 'JavaScript', exts: ['.js', '.ts', '.jsx', '.tsx', '.css', '.html', '.md'] },
+    { id: 'ai', label_zh: '人工智能', label_en: 'AI', query_gh: 'machine learning stars:>1000', query_other: '机器学习', exts: ['.py', '.md', '.ipynb'] },
+    { id: 'docs', label_zh: '文档', label_en: 'Documentation', query_gh: 'documentation stars:>2000', query_other: '文档', exts: ['.md', '.rst', '.txt'] },
+    { id: 'math', label_zh: '数学', label_en: 'Math', query_gh: 'math language:Python stars:>300', query_other: '数学', exts: ['.py', '.md'] },
+    { id: 'custom', label_zh: '自定义关键词', label_en: 'Custom keywords', query_gh: '', query_other: '', exts: ['.py', '.md', '.txt'] },
+  ];
+
+  function onlineCatalog() {
+    return {
+      github: ONLINE_GITHUB.map((item) => ({ ...item })),
+      modelscope: ONLINE_MODELSCOPE.map((item) => ({ ...item })),
+      network_topics: NET_TOPICS.map((item) => ({ ...item })),
+    };
   }
 
-  async function builtinList() {
-    const manifest = await loadBuiltinManifest();
-    return manifest.datasets.map((item) => ({
-      id: item.id,
-      label_zh: item.label_zh,
-      label_en: item.label_en,
-      task: item.task,
-      description_zh: item.description_zh,
-      description_en: item.description_en || '',
-      records: item.records,
-      chars: item.chars,
-      shards: item.shards.length,
-    }));
+  /* ------------------------------------------------------------ 网络工具 */
+  async function fetchLimited(url, options) {
+    const opts = options || {};
+    const maxBytes = opts.maxBytes || 600000;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), opts.timeout || 30000);
+    try {
+      const res = await fetch(url, { signal: controller.signal, headers: opts.headers });
+      if (!res.ok) {
+        let detail = '';
+        try {
+          const body = await res.text();
+          const parsed = JSON.parse(body);
+          detail = parsed.message || parsed.error_message || parsed.error || '';
+        } catch { /* 非 JSON 错误体 */ }
+        const err = new Error(`HTTP ${res.status}${detail ? ` · ${String(detail).slice(0, 120)}` : ''}`);
+        err.status = res.status;
+        throw err;
+      }
+      const reader = res.body.getReader();
+      const chunks = [];
+      let total = 0;
+      while (total < maxBytes) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const view = value.length > maxBytes - total ? value.subarray(0, maxBytes - total) : value;
+        chunks.push(view);
+        total += view.length;
+      }
+      try { await reader.cancel(); } catch { /* 读完即可 */ }
+      const merged = new Uint8Array(total);
+      let offset = 0;
+      chunks.forEach((chunk) => { merged.set(chunk, offset); offset += chunk.length; });
+      return new TextDecoder('utf-8').decode(merged);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
-  async function importBuiltin(id, count) {
-    const manifest = await loadBuiltinManifest();
-    const dataset = manifest.datasets.find((item) => item.id === id);
-    if (!dataset) throw new Error('内置数据集不存在');
-    const want = Math.max(1, Math.min(200000, Number(count) || 10000));
+  async function fetchJson(url, options) {
+    return JSON.parse(await fetchLimited(url, options));
+  }
+
+  function decodeBase64(text) {
+    const clean = String(text || '').replace(/\s+/g, '');
+    const binary = atob(clean);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+
+  function parseJsonLines(text, wanted) {
+    const lines = [];
+    String(text).replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n').forEach((raw) => {
+      if (lines.length >= wanted) return;
+      const line = raw.trim();
+      if (!line || line[0] === '[' || line[0] === ',') return;
+      try { JSON.parse(line); } catch { return; }
+      lines.push(line);
+    });
+    return lines;
+  }
+
+  function repeatLines(lines, wanted) {
+    const unique = lines.length;
+    if (!unique) return [];
+    if (wanted <= unique) return lines.slice(0, wanted);
+    const out = lines.slice();
+    for (let i = unique; i < wanted; i += 1) out.push(lines[i % unique]);
+    return out;
+  }
+
+  async function gunzipLines(url, wanted) {
+    if (typeof DecompressionStream !== 'function') {
+      throw new Error('当前系统不支持在线解压，请先在应用商店更新 Android System WebView');
+    }
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`下载失败（HTTP ${res.status}）`);
+    const reader = res.body.pipeThrough(new DecompressionStream('gzip')).getReader();
+    const decoder = new TextDecoder('utf-8');
+    const lines = [];
+    let buf = '';
+    try {
+      while (lines.length < wanted) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let index = buf.indexOf('\n');
+        while (index >= 0) {
+          const line = buf.slice(0, index).trim();
+          buf = buf.slice(index + 1);
+          if (line) {
+            try { JSON.parse(line); lines.push(line); } catch { /* 跳过坏行 */ }
+          }
+          if (lines.length >= wanted) break;
+          index = buf.indexOf('\n');
+        }
+      }
+    } finally {
+      try { await reader.cancel(); } catch { /* 已读完 */ }
+    }
+    return lines;
+  }
+
+  async function downloadOnline(source, id, count) {
+    const wanted = Math.max(1, Math.min(200000, Number(count) || 10000));
+    if (source === 'github') {
+      const dataset = ONLINE_GITHUB.find((item) => item.id === id);
+      if (!dataset) throw new Error('在线数据集不存在');
+      let lines = [];
+      let lastError = null;
+      for (const url of [dataset.url, dataset.mirror]) {
+        try {
+          lines = await gunzipLines(url, wanted);
+          if (lines.length) break;
+        } catch (err) {
+          lastError = err;
+        }
+      }
+      if (!lines.length && lastError) throw lastError;
+      const unique = lines.length;
+      if (!unique) throw new Error('下载到的数据集为空，请稍后重试');
+      const saved = await saveDataset(`github_${dataset.id}_${wanted}.jsonl`, repeatLines(lines, wanted).join('\n') + '\n');
+      return {
+        ...saved, online: true, source, source_id: dataset.id,
+        requested: wanted, unique, repeats: Math.max(0, wanted - unique),
+      };
+    }
+    if (source === 'modelscope') {
+      const dataset = ONLINE_MODELSCOPE.find((item) => item.id === id);
+      if (!dataset) throw new Error('魔塔数据集不存在');
+      const budget = Math.max(8 * 1024 * 1024, Math.min(64 * 1024 * 1024, wanted * 4096));
+      const text = await fetchLimited(`${MODELSCOPE_BASE}/${encodeURIComponent(dataset.file)}`, {
+        maxBytes: budget, timeout: 90000,
+      });
+      const lines = parseJsonLines(text, wanted);
+      const unique = lines.length;
+      if (!unique) throw new Error('魔塔社区返回的数据无法解析，请稍后重试');
+      const base = dataset.file.replace(/\.[^.]+$/, '');
+      const saved = await saveDataset(`modelscope_${base}_${wanted}.jsonl`, repeatLines(lines, wanted).join('\n') + '\n');
+      return {
+        ...saved, online: true, source, source_id: dataset.id,
+        requested: wanted, unique, repeats: Math.max(0, wanted - unique),
+      };
+    }
+    throw new Error('未知的数据来源');
+  }
+
+  function netPickFiles(listing, exts, limit) {
+    if (!Array.isArray(listing)) return [];
+    return listing.filter((item) => {
+      if (!item || item.type !== 'file' || typeof item.name !== 'string') return false;
+      if (!exts.some((ext) => item.name.toLowerCase().endsWith(ext))) return false;
+      return item.size == null || Number(item.size) <= 200000;
+    }).slice(0, limit);
+  }
+
+  function netChunks(text) {
+    const size = 1000;
+    const minChars = 120;
+    const chunks = [];
+    let buf = '';
+    String(text).replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n').forEach((raw) => {
+      let line = raw.trim();
+      if (!line) {
+        if (buf.length >= minChars) { chunks.push(buf.trim()); buf = ''; }
+        return;
+      }
+      if (line.length > size) line = line.slice(0, size);
+      if (buf.length + line.length + 1 > size) {
+        if (buf.length >= minChars) chunks.push(buf.trim());
+        buf = line;
+      } else {
+        buf = buf ? `${buf}\n${line}` : line;
+      }
+    });
+    if (buf.length >= minChars) chunks.push(buf.trim());
+    return chunks;
+  }
+
+  async function githubTexts(topic, query) {
+    const data = await fetchJson(`https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=stars&order=desc&per_page=3`,
+      { maxBytes: 600000, headers: { Accept: 'application/vnd.github+json' } });
+    const repos = (data.items || []).map((item) => ({ path: item.full_name, branch: item.default_branch || 'main' }));
+    const texts = [];
+    let lastError = '';
+    for (const repo of repos) {
+      let listing;
+      try {
+        listing = await fetchJson(`https://api.github.com/repos/${repo.path}/contents?ref=${encodeURIComponent(repo.branch)}`,
+          { maxBytes: 900000, headers: { Accept: 'application/vnd.github+json' } });
+      } catch (err) { lastError = String(err.message || err); continue; }
+      for (const item of netPickFiles(listing, topic.exts, 3)) {
+        try {
+          if (!item.download_url) continue;
+          const text = await fetchLimited(item.download_url, { maxBytes: 120000, timeout: 20000 });
+          if (text.trim()) texts.push(text);
+        } catch (err) { lastError = String(err.message || err); }
+      }
+      if (texts.length >= 6) break;
+    }
+    return { repos, texts, error: lastError };
+  }
+
+  async function gitcodeTexts(topic, query) {
+    const data = await fetchJson(`https://api.atomgit.com/api/v5/search?type=repo&q=${encodeURIComponent(query)}&p=1&per_page=20`,
+      { maxBytes: 900000 });
+    const repos = (data.content || [])
+      .filter((item) => item && item.path_with_namespace && item.project_type !== 'gh_mirrors')
+      .slice(0, 3)
+      .map((item) => ({ path: item.path_with_namespace, branch: item.default_branches || 'master' }));
+    const texts = [];
+    let lastError = '';
+    for (const repo of repos) {
+      const branch = encodeURIComponent(repo.branch);
+      let listing;
+      try {
+        listing = await fetchJson(`https://api.gitcode.com/api/v5/repos/${repo.path}/contents/?ref=${branch}`,
+          { maxBytes: 900000 });
+      } catch (err) { lastError = String(err.message || err); continue; }
+      for (const item of netPickFiles(listing, topic.exts, 2)) {
+        try {
+          const file = await fetchJson(`https://api.gitcode.com/api/v5/repos/${repo.path}/contents/${encodeURIComponent(item.path)}?ref=${branch}`,
+            { maxBytes: 500000 });
+          const text = decodeBase64(file.content);
+          if (text.trim()) texts.push(text);
+        } catch (err) { lastError = String(err.message || err); }
+      }
+      if (texts.length >= 4) break;
+    }
+    return { repos, texts, error: lastError };
+  }
+
+  async function giteeTexts(topic, query) {
+    const data = await fetchJson(`https://gitee.com/api/v5/search/repositories?q=${encodeURIComponent(query)}&sort=stars_count&order=desc&per_page=3`,
+      { maxBytes: 600000 });
+    const repos = (Array.isArray(data) ? data : [])
+      .filter((item) => item && item.full_name)
+      .map((item) => ({ path: item.full_name, branch: item.default_branch || 'master' }));
+    const texts = [];
+    let lastError = '';
+    for (const repo of repos) {
+      const branch = encodeURIComponent(repo.branch);
+      let listing;
+      try {
+        listing = await fetchJson(`https://gitee.com/api/v5/repos/${repo.path}/contents/?ref=${branch}`,
+          { maxBytes: 900000 });
+      } catch (err) { lastError = String(err.message || err); continue; }
+      for (const item of netPickFiles(listing, topic.exts, 2)) {
+        try {
+          const file = await fetchJson(`https://gitee.com/api/v5/repos/${repo.path}/contents/${encodeURIComponent(item.path)}?ref=${branch}`,
+            { maxBytes: 500000 });
+          const text = decodeBase64(file.content);
+          if (text.trim()) texts.push(text);
+        } catch (err) { lastError = String(err.message || err); }
+      }
+      if (texts.length >= 4) break;
+    }
+    return { repos, texts, error: lastError };
+  }
+
+  async function networkFetch(payload) {
+    const body = payload || {};
+    const topic = NET_TOPICS.find((item) => item.id === body.topic) || NET_TOPICS[0];
+    const keyword = String(body.keyword || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const limit = Math.max(50, Math.min(20000, Number(body.limit) || 2000));
+    const sources = Array.isArray(body.sources) && body.sources.length ? body.sources : ['github', 'gitcode', 'gitee'];
+    const query = keyword || topic.query_gh || 'stars:>1000';
+    const otherQuery = keyword || topic.query_other || query;
+    const handlers = {
+      github: { label: 'GitHub', run: () => githubTexts(topic, query) },
+      gitcode: { label: 'GitCode', run: () => gitcodeTexts(topic, otherQuery) },
+      gitee: { label: 'Gitee', run: () => giteeTexts(topic, otherQuery) },
+    };
+    const statuses = [];
     const records = [];
-    for (const shard of dataset.shards) {
-      if (records.length >= want) break;
-      const res = await fetch(`/data/builtin/${shard.file}`, { cache: 'force-cache' });
-      if (!res.ok) throw new Error('读取内置数据失败，请重新安装应用');
-      const text = await res.text();
-      for (const line of text.split('\n')) {
-        if (records.length >= want) break;
-        if (!line.trim()) continue;
-        try { records.push(JSON.parse(line)); } catch { /* 跳过坏行 */ }
+    const seen = new Set();
+    for (const name of sources) {
+      if (records.length >= limit) break;
+      const handler = handlers[name];
+      if (!handler) continue;
+      try {
+        const { repos, texts, error } = await handler.run();
+        if (!texts.length) {
+          let message = '没有搜到匹配的仓库';
+          if (error && (/429/.test(error) || /403/.test(error))) message = '接口限流，请稍后再试';
+          else if (repos.length) message = '仓库里没有可读取的文本文件';
+          statuses.push({
+            id: name, label: handler.label, status: 'empty', files: 0, chars: 0, message,
+          });
+          continue;
+        }
+        let added = 0;
+        for (const text of texts) {
+          for (const chunk of netChunks(text)) {
+            if (seen.has(chunk)) continue;
+            seen.add(chunk);
+            records.push(chunk);
+            added += 1;
+            if (records.length >= limit) break;
+          }
+          if (records.length >= limit) break;
+        }
+        statuses.push({
+          id: name, label: handler.label, status: 'ok',
+          files: texts.length, chars: texts.reduce((sum, text) => sum + text.length, 0),
+          message: `${repos.length} 个仓库 · ${texts.length} 个文件 · 新增 ${added} 条`,
+        });
+      } catch (err) {
+        let message = String(err.message || err);
+        if (err.status === 403 && name === 'github') message = 'GitHub 接口限流，请稍后再试';
+        else if (err.status === 429) message = '请求过于频繁，被来源限流';
+        statuses.push({ id: name, label: handler.label, status: 'error', files: 0, chars: 0, message: message.slice(0, 160) });
       }
     }
-    if (!records.length) throw new Error('内置数据集为空');
-    const unique = records.length;
-    if (want > unique) {
-      const base = records.slice();
-      for (let i = unique; i < want; i += 1) records.push(base[i % unique]);
+    if (!records.length) {
+      const detail = statuses.map((item) => `${item.label}：${item.message}`).join('；');
+      throw new Error(`没有抓取到可用文本。${detail}`);
     }
-    const name = `builtin_${dataset.id}_${want}.jsonl`;
-    const saved = await saveDataset(name, toJsonl(records));
-    return { ...saved, builtin: dataset.id, requested: want, unique, repeats: Math.max(0, want - unique) };
+    const saved = await saveDataset(`network_${topic.id}_${records.length}.jsonl`, toJsonl(records.map((text) => ({ text }))));
+    return {
+      ...saved, network: true, topic: topic.id, keyword,
+      sources: statuses, records: records.length,
+      chars: records.reduce((sum, text) => sum + text.length, 0),
+    };
   }
 
   /* ------------------------------------------------------------ 模型与训练 */
@@ -1317,7 +1679,7 @@ const LocalEngine = (() => {
       settings: loadSettings(),
       minimind: { valid: true, root: '手机本机引擎（内置）', has_tokenizer: true },
       datasets: datasetListing(),
-      builtin: await builtinList().catch(() => []),
+      online: onlineCatalog(),
       templates: templateList(),
       artifacts: artifactListing(),
       train: trainingSnapshot(0),
@@ -1347,7 +1709,7 @@ const LocalEngine = (() => {
     if (pathname === '/api/bootstrap') return bootstrap();
     if (pathname === '/api/env') return { env: await environment(), minimind: { valid: true, root: '手机本机引擎（内置）', has_tokenizer: true }, python: 'JS' };
     if (pathname === '/api/datasets') return { datasets: datasetListing() };
-    if (pathname === '/api/builtin') return { datasets: await builtinList() };
+    if (pathname === '/api/online/catalog') return onlineCatalog();
     if (pathname === '/api/datasets/preview') {
       const name = query.get('name') || '';
       const record = cache.datasets.get(name);
@@ -1442,8 +1804,11 @@ const LocalEngine = (() => {
       if (existed) await dbDelete('datasets', name);
       return { deleted: existed };
     }
-    if (pathname === '/api/datasets/import-builtin') {
-      return importBuiltin(String(payload.id || ''), payload.count);
+    if (pathname === '/api/datasets/download-online') {
+      return downloadOnline(String(payload.source || ''), String(payload.id || ''), payload.count);
+    }
+    if (pathname === '/api/network/fetch') {
+      return networkFetch(payload);
     }
     if (pathname === '/api/datasets/sample') {      const kind = payload.kind || 'pretrain';
       const spec = DATA_FORMATS.find((item) => item.id === kind);

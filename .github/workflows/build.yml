@@ -25,9 +25,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install pyinstaller pywebview
 
-      - name: 生成内置离线数据
-        run: python scripts/gen_offline_data.py
-
       - name: 打包可执行程序
         run: |
           pyinstaller --noconfirm --clean --windowed --name MiniMindPro `
@@ -66,7 +63,6 @@ jobs:
       - name: 构建 Web 资源并同步 Android 工程
         working-directory: mobile
         run: |
-          python3 ../scripts/gen_offline_data.py
           npm ci
           npm run sync:android
 
@@ -81,12 +77,12 @@ jobs:
           mkdir -p artifacts
           cp mobile/android/app/build/outputs/apk/debug/app-debug.apk "artifacts/MiniMindPro-${{ github.ref_name }}-android.apk"
 
-      - name: 检查安装包体积（不少于 100 MB）
+      - name: 检查安装包体积（不再内置大数据）
         run: |
           size=$(stat -c%s artifacts/*.apk)
           echo "APK 体积：$size 字节"
-          if [ "$size" -lt 104857600 ]; then
-            echo "::error::APK 小于 100 MB，请确认内置离线数据已生成"
+          if [ "$size" -gt 62914560 ]; then
+            echo "::error::APK 超过 60 MB，请确认没有把训练数据打进安装包"
             exit 1
           fi
 
@@ -109,9 +105,6 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install pyinstaller
-
-      - name: 生成内置离线数据
-        run: python scripts/gen_offline_data.py
 
       - name: 打包可执行程序
         run: |
@@ -152,9 +145,6 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: 生成内置离线数据
-        run: python3 scripts/gen_offline_data.py
-
       - name: 安装打包依赖
         run: |
           python3 -m pip install --upgrade pip
@@ -190,9 +180,59 @@ jobs:
           name: macos-build-${{ matrix.arch }}
           path: MiniMindPro-*-macos-*.zip
 
+  datasets:
+    name: 训练数据集（datasets-v1 分支）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 生成四个训练数据集
+        run: python scripts/gen_offline_data.py
+
+      - name: 压缩为 .jsonl.gz
+        run: |
+          python - <<'PY'
+          import gzip
+          import pathlib
+          root = pathlib.Path("webui/data/builtin")
+          out = pathlib.Path("dist-data")
+          out.mkdir(exist_ok=True)
+          for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+              target = out / f"{folder.name}.jsonl.gz"
+              with gzip.open(target, "wt", encoding="utf-8", compresslevel=9) as dst:
+                  for shard in sorted(folder.glob("part-*.jsonl")):
+                      with open(shard, "r", encoding="utf-8") as src:
+                          for line in src:
+                              dst.write(line)
+              print(folder.name, target.stat().st_size)
+          PY
+
+      - name: 推送到 datasets-v1 分支
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin datasets-v1 >/dev/null 2>&1; then
+            git fetch origin datasets-v1
+            git checkout datasets-v1
+            git rm -f "*.jsonl.gz" >/dev/null 2>&1 || true
+          else
+            git checkout --orphan datasets-v1
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+          cp dist-data/*.jsonl.gz .
+          printf '# MiniMind Pro 训练数据集\n\n由 GitHub Actions 自动生成，供应用「在线数据集」按需下载；安装包不再内置这些文件。\n' > README.md
+          git add "*.jsonl.gz" README.md
+          git commit -m "datasets: refresh for ${GITHUB_REF_NAME}" || echo "数据集没有变化"
+          git push origin datasets-v1
+          git log --oneline -1
+
   release:
     name: 发布 Release
-    needs: [windows, android, linux, macos]
+    needs: [windows, android, linux, macos, datasets]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

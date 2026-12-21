@@ -7,7 +7,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import artifacts, chat, config, datasets, envcheck, jobs, paths, trainer
+from . import artifacts, chat, config, datasets, envcheck, jobs, online, paths, trainer
 
 STATIC_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -178,7 +178,7 @@ class Handler(BaseHTTPRequestHandler):
                 "settings": cfg,
                 "minimind": _minimind_info(cfg),
                 "datasets": datasets.listing(),
-                "builtin": datasets.builtin_listing(),
+                "online": online.catalog(),
                 "templates": trainer.MANAGER.template_list(),
                 "artifacts": artifacts.listing(),
                 "train": trainer.MANAGER.snapshot(0),
@@ -205,8 +205,8 @@ class Handler(BaseHTTPRequestHandler):
                     "python": envcheck.resolve_python(cfg.get("python_path", ""))}
         if path == "/api/datasets":
             return {"datasets": datasets.listing()}
-        if path == "/api/builtin":
-            return {"datasets": datasets.builtin_listing()}
+        if path == "/api/online/catalog":
+            return online.catalog()
         if path == "/api/datasets/preview":
             name = (qs.get("name") or [""])[0]
             limit = int((qs.get("limit") or ["10"])[0])
@@ -273,9 +273,22 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/datasets/import":
             body = self._json_body()
             return datasets.import_file(body.get("path") or "")
-        if path == "/api/datasets/import-builtin":
+        if path == "/api/datasets/download-online":
             body = self._json_body()
-            return datasets.import_builtin(body.get("id") or "", body.get("count") or 10000)
+            try:
+                return online.download(body.get("source") or "", body.get("id") or "", body.get("count") or 10000)
+            except ValueError:
+                raise
+            except Exception as exc:
+                raise ApiError(f"下载失败：{exc}", 400)
+        if path == "/api/network/fetch":
+            body = self._json_body()
+            try:
+                return online.network_fetch(body)
+            except ValueError:
+                raise
+            except Exception as exc:
+                raise ApiError(f"抓取失败：{exc}", 400)
         if path == "/api/datasets/upload":
             name = (qs.get("name") or ["dataset.jsonl"])[0]
             data = self._read_body()

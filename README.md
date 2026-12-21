@@ -4,7 +4,7 @@
 
 MiniMind Pro 是一个图形化的大模型训练工作台：导入数据、选择参数、启动训练、实时看 loss 曲线、管理模型产物、训练完直接对话测试 —— 全程点选完成，不用再记任何命令行参数。同一套界面同时提供 **Windows / macOS / Linux 电脑应用** 与 **Android 手机应用**，训练中途保存的权重会自动归档。
 
-> **7.0 版本**：内置 **4 个离线训练数据集**（预训练 12 万条、SFT / LoRA / DPO 各 1.2 万条），手机端可以自选**训练条数**与**训练轮数**，条数超过原始数量时会真实写入重复样本。界面语言扩展到 **10 种**，首次向导的风格选择更清晰。安装包内置完整离线数据，Android APK 超过 100 MB，不联网也能直接训练。6.0 的手机本机完整引擎、电脑端全部功能继续保留。
+> **8.0 版本**：安装包恢复**常规体积**，训练数据不再内置。4 个训练数据集放到 GitHub 的 `datasets-v1` 分支，需要时在「数据 → 在线数据集」里下载并导入应用内部目录；也可以直接读取**魔塔社区原版作者**发布的 MiniMind 训练数据。训练页新增**网络训练**：选择代码 / 前端 / 人工智能 / 文档 / 数学等主题，自动去 GitHub、GitCode、Gitee 搜索公开文本并生成训练集。7.0 的 10 种界面语言、训练条数与重复采样、手机本机完整引擎继续保留。
 >
 > **2.0 功能**：Linux 版本；「炫酷 / 简洁」界面风格与「中文 / English」界面语言；设置页训练文件格式说明与示例数据集生成。
 
@@ -25,7 +25,8 @@ MiniMind Pro 是一个图形化的大模型训练工作台：导入数据、选�
 | 格式说明 | 设置页列出每类训练任务的文件格式、必需字段、默认文件名与示例，可一键生成示例数据集 |
 | 手机连接 | 开启后手机和电脑连同一 WiFi 即可远程启动、监控训练 |
 | 手机本机训练 | 应用内完整引擎：数据转换、训练、曲线、模型、对话全部在手机本地完成，不需要 Termux 或电脑 |
-| 内置离线数据 | 预训练 120000 条、SFT 12000 条、LoRA 12000 条、DPO 12000 条；可自选导入条数 |
+| 在线数据集 | GitHub 的 `datasets-v1` 分支托管 4 个训练集（预训练 12 万条、SFT / LoRA / DPO 各 1.2 万条），需要时下载导入；也可读取魔塔社区原版数据 |
+| 网络训练 | 按主题（代码 / 前端 / AI / 文档 / 数学 / 自定义）自动从 GitHub、GitCode、Gitee 抓取公开文本生成训练集 |
 | 多语言界面 | 简体中文、繁體中文、English、日本語、한국어、Español、Français、Deutsch、Русский、Português |
 
 ## 快速开始
@@ -137,9 +138,9 @@ TXT 转换支持：
 
 所有数据保存在手机应用内（IndexedDB），不会上传云端；手机内存越大，能处理的数据越多。
 
-### 内置离线数据集
+### 在线数据集
 
-安装包自带 4 个可直接训练的数据集，完全离线：
+安装包不再内置大文件，训练数据放在 GitHub 的 `datasets-v1` 分支（gzip 后合计约 5 MB），在「数据 → 在线数据集」里按需下载：
 
 | 数据集 | 条数 | 用途 |
 | --- | --- | --- |
@@ -148,14 +149,21 @@ TXT 转换支持：
 | 风格微调 LoRA | 12000 | 定制客服 / 老师 / 程序员等口吻 |
 | 偏好对齐 DPO | 12000 | 用“好回答 / 坏回答”对齐风格 |
 
-在「数据 → 内置离线数据集」里填写要导入的条数（默认 10000）再点导入即可。导入条数超过原始条数时会**重复采样**，重复样本会真实写入 JSONL 文件，可在预览中看到。
+填写要导入的条数（默认 10000）再点「下载并导入」，文件会保存到应用内部目录（手机为 IndexedDB，电脑为 `datasets/`）。导入条数超过原始条数时会**重复采样**，重复样本会真实写入 JSONL 文件，可在预览中看到。
 
-训练页新增「训练条数」：默认 10000，可自行调整；训练轮数、批大小、保存间隔同样可选。训练日志会显示本次使用的条数与重复数量。
+同一个卡片里还能直接读取**魔塔社区原版作者**（`gongjy/minimind_dataset`）发布的训练数据：预训练 Mini、SFT Mini、DPO、LoRA 身份、LoRA 考试。应用只读取前 N 条，不会下载几个 GB 的完整文件。
 
-内置数据在构建时由 `scripts/gen_offline_data.py` 生成（每片 2000 条），因此安装包体积较大：
+训练页的「训练条数」默认 10000，可自行调整；训练轮数、批大小、保存间隔同样可选。训练日志会显示本次使用的条数与重复数量。
 
-- Android APK：约 130 MB（大于 100 MB，构建流水线会自动校验）
-- 桌面版安装包同样包含这些离线数据，首次打开无需联网
+### 网络训练
+
+训练页顶部新增「网络训练」卡片：
+
+1. 选择主题：代码、前端、人工智能、文档、数学，或填写自定义关键词；
+2. 选择来源：GitHub、GitCode、Gitee（可多选）；
+3. 填写目标条数，点「抓取并生成训练集」。
+
+应用会搜索公开仓库，读取其中的代码 / 文档，按约 1000 字切成 `{"text": ...}` 预训练语料，去重后保存为 `network_<主题>_<条数>.jsonl`，并自动切换到「预训练」任务、选中新数据集。单个来源被限流或没有结果时会在卡片里给出提示，不影响其他来源。
 
 ### 界面语言
 
@@ -192,7 +200,8 @@ minimind-pro/
 ├── webui/                 # 桌面 + 手机共用界面（原生 HTML/CSS/JS，内置多语言）
 │   ├── js/i18n.js         # 10 种界面语言包
 │   └── js/local-engine.js # 手机本机引擎：数据、训练、产物、对话全在本地
-├── scripts/gen_offline_data.py # 生成 4 个内置离线数据集（构建时运行）
+├── engine/online.py       # 在线数据集、魔塔原版数据、按主题网络抓取
+├── scripts/gen_offline_data.py # 生成 4 个训练数据集，由 CI 推送到 datasets-v1 分支
 ├── mobile/                # Capacitor Android 工程
 ├── linux/                 # Linux 安装脚本（注册开始菜单图标）
 ├── scripts/               # Termux 本机训练脚本
@@ -216,8 +225,11 @@ minimind-pro/
 **macOS 提示“无法打开，因为无法验证开发者”？**
 右键 `MiniMindPro.app` →「打开」再确认一次；也可以到「系统设置 → 隐私与安全性」点「仍要打开」。请按芯片选择 Apple Silicon 或 Intel 安装包。
 
-**为什么安装包超过 100 MB？**
-安装包内置了 4 个离线数据集（预训练 12 万条、SFT / LoRA / DPO 各 1.2 万条，约 120 MB），因此体积较大；好处是完全不联网也能直接选择条数开始训练。
+**安装包为什么变小了？**
+8.0 起训练数据不再打进安装包，改为按需从 GitHub `datasets-v1` 分支下载；安装包只包含界面与训练引擎，手机 APK 通常在 10 MB 以内。
+
+**在线数据集下载失败？**
+先确认网络能访问 `github.com`；魔塔社区数据需要能访问 `modelscope.cn`。GitHub 接口有匿名访问频率限制，稍等一会儿再试即可。网络训练的单个来源失败不会影响其他来源。
 
 **手机上训练的数据和模型存在哪？**
 默认保存在手机应用内（IndexedDB），在「模型」页可以下载导出；不会上传云端。
@@ -228,6 +240,7 @@ minimind-pro/
 ## 构建
 
 - Windows（zip）、macOS（Intel / Apple Silicon `.app` zip）、Linux（tar.gz）与 Android（APK）安装包由 GitHub Actions 自动构建（`.github/workflows/build.yml`），推送 `v*` 标签即自动发布 Release。
+- 同一个流水线会运行 `scripts/gen_offline_data.py`，把压缩后的训练数据推送到 `datasets-v1` 分支，供「在线数据集」下载；安装包本身不包含这些数据，APK 体积校验上限为 60 MB。
 - 本地构建 APK：`cd mobile && npm ci && npm run sync:android && cd android && ./gradlew assembleDebug`。
 - 本地构建 Linux 包：`pip install pyinstaller && pyinstaller --onedir --name MiniMindPro --add-data "webui:webui" --add-data "engine/chat_worker.py:engine" run.py`。
 - 本地构建 macOS 包：`pip install pyinstaller pywebview && pyinstaller --windowed --name MiniMindPro --add-data "webui:webui" --add-data "engine/chat_worker.py:engine" --collect-all webview run.py`。
