@@ -47,10 +47,12 @@ jobs:
         run: |
           $version = "${{ github.ref_name }}".TrimStart('v')
           $root = (Get-Location).Path
+          $outfile = Join-Path $root "MiniMindPro-${{ github.ref_name }}-windows-x64-setup.exe"
           $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (-not (Test-Path $makensis)) { $makensis = "makensis" }
-          & $makensis "/DVERSION=$version" "/DREPO_ROOT=$root" "/DOUTFILE=MiniMindPro-${{ github.ref_name }}-windows-x64-setup.exe" scripts/windows_installer.nsi
+          & $makensis "/DVERSION=$version" "/DREPO_ROOT=$root" "/DOUTFILE=$outfile" scripts/windows_installer.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path $outfile)) { throw "安装程序未生成：$outfile" }
 
       - uses: actions/upload-artifact@v4
         with:
