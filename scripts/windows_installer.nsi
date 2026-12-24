@@ -7,6 +7,9 @@
 !ifndef OUTFILE
   !define OUTFILE "MiniMindPro-v${VERSION}-windows-x64-setup.exe"
 !endif
+!ifndef REPO_ROOT
+  !define REPO_ROOT "."
+!endif
 
 Unicode True
 Name "MiniMind Pro"
@@ -16,8 +19,6 @@ InstallDirRegKey HKLM "Software\MiniMindPro" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-!define MUI_ICON "webui\assets\app-icon.ico"
-!define MUI_UNICON "webui\assets\app-icon.ico"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\MiniMindPro.exe"
 
@@ -33,7 +34,7 @@ Section "MiniMind Pro" Main
   SetShellVarContext all
   SetOutPath "$INSTDIR"
   SetOverwrite on
-  File /r "dist\MiniMindPro\*.*"
+  File /r "${REPO_ROOT}\dist\MiniMindPro\*.*"
 
   WriteRegStr HKLM "Software\MiniMindPro" "InstallDir" "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"

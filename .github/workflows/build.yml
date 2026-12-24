@@ -46,9 +46,10 @@ jobs:
       - name: 打包 Windows 安装程序
         run: |
           $version = "${{ github.ref_name }}".TrimStart('v')
+          $root = (Get-Location).Path
           $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (-not (Test-Path $makensis)) { $makensis = "makensis" }
-          & $makensis "/DVERSION=$version" "/DOUTFILE=MiniMindPro-${{ github.ref_name }}-windows-x64-setup.exe" scripts/windows_installer.nsi
+          & $makensis "/DVERSION=$version" "/DREPO_ROOT=$root" "/DOUTFILE=MiniMindPro-${{ github.ref_name }}-windows-x64-setup.exe" scripts/windows_installer.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@v4
@@ -274,6 +275,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mv dist-data "$RUNNER_TEMP/minimind-dist-data"
           if git ls-remote --exit-code --heads origin datasets-v1 >/dev/null 2>&1; then
             git fetch origin datasets-v1
             git checkout datasets-v1
@@ -282,7 +284,7 @@ jobs:
             git checkout --orphan datasets-v1
             git rm -rf . >/dev/null 2>&1 || true
           fi
-          cp dist-data/*.jsonl.gz .
+          cp "$RUNNER_TEMP/minimind-dist-data"/*.jsonl.gz .
           printf '# MiniMind Pro 训练数据集\n\n由 GitHub Actions 自动生成，供应用「在线数据集」按需下载；安装包不再内置这些文件。\n' > README.md
           git add "*.jsonl.gz" README.md
           git commit -m "datasets: refresh for ${GITHUB_REF_NAME}" || echo "数据集没有变化"
