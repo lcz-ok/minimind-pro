@@ -552,6 +552,24 @@ html[data-theme="light"] .chat-composer textarea { background: #fff; }
 }
 .about-list { display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--muted); }
 .about-list .row { justify-content: space-between; border-bottom: 1px dashed var(--line); padding-bottom: 7px; }
+.repo-address {
+  border: 0; padding: 0; background: transparent; color: var(--text-soft); font-family: var(--mono);
+  cursor: pointer; text-align: right; overflow-wrap: anywhere; -webkit-tap-highlight-color: transparent;
+}
+.repo-address:focus-visible { outline: 1px solid var(--accent); outline-offset: 4px; border-radius: 3px; }
+.update-panel { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 12px; }
+.update-panel > span { min-width: 0; }
+.code-rain { position: fixed; inset: 0; z-index: 1000; overflow: hidden; background: #000503; color: #9dffcf; }
+.code-rain canvas { position: absolute; inset: 0; display: block; }
+.code-rain-top {
+  position: absolute; inset: 0 0 auto; z-index: 1; display: flex; align-items: center; justify-content: space-between;
+  gap: 16px; padding: calc(18px + env(safe-area-inset-top)) calc(22px + env(safe-area-inset-right)) 30px calc(22px + env(safe-area-inset-left));
+  background: linear-gradient(180deg, rgba(0, 8, 5, 0.95), transparent); font-family: var(--mono);
+}
+.code-rain-top strong { display: block; color: #b9ffda; font-size: 13px; letter-spacing: 2px; text-shadow: 0 0 12px #00ff88; }
+.code-rain-top span { display: block; margin-top: 2px; color: #42ba79; font-size: 10px; letter-spacing: 1.5px; }
+.code-rain .btn { flex: none; border-color: rgba(0, 255, 136, 0.35); color: #b9ffda; background: rgba(0, 30, 17, 0.75); }
+.code-rain .btn:hover { border-color: #00e675; background: rgba(0, 60, 32, 0.85); }
 
 /* ---------------------------------------------------------------- 弹窗 / 提示 */
 .modal-mask {

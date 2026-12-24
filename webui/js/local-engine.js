@@ -9,7 +9,7 @@
  *   - 接口：/api/* 与电脑端保持一致，界面代码无需分流
  * ============================================================ */
 const LocalEngine = (() => {
-  const VERSION = '8.0.0';
+  const VERSION = '9.0.0';
   const DB_NAME = 'minimind-pro-local';
   const DB_VERSION = 1;
   const SETTINGS_KEY = 'minimind-pro-local-settings';
@@ -843,33 +843,60 @@ const LocalEngine = (() => {
     return chunks;
   }
 
-  async function githubTexts(topic, query) {
+  function makeNetworkBudget(minutes) {
+    const duration = Math.max(1, Math.min(120, Math.trunc(Number(minutes) || 5)));
+    const started = Date.now();
+    const deadline = started + duration * 60000;
+    const hardDeadline = deadline + 60000;
+    return {
+      minutes: duration,
+      started,
+      expired: () => Date.now() >= deadline,
+      hardExpired: () => Date.now() >= hardDeadline,
+      timeout(fallback = 30000) {
+        const remaining = hardDeadline - Date.now();
+        if (remaining <= 0) throw new Error('已达到训练时长及 1 分钟收尾上限');
+        return Math.min(fallback, remaining);
+      },
+    };
+  }
+
+  async function githubTexts(topic, query, budget) {
     const data = await fetchJson(`https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=stars&order=desc&per_page=3`,
-      { maxBytes: 600000, headers: { Accept: 'application/vnd.github+json' } });
+      { maxBytes: 600000, headers: { Accept: 'application/vnd.github+json' }, timeout: budget.timeout() });
     const repos = (data.items || []).map((item) => ({ path: item.full_name, branch: item.default_branch || 'main' }));
     const texts = [];
     let lastError = '';
     for (const repo of repos) {
+      if (budget.expired()) break;
       let listing;
       try {
         listing = await fetchJson(`https://api.github.com/repos/${repo.path}/contents?ref=${encodeURIComponent(repo.branch)}`,
-          { maxBytes: 900000, headers: { Accept: 'application/vnd.github+json' } });
-      } catch (err) { lastError = String(err.message || err); continue; }
+          { maxBytes: 900000, headers: { Accept: 'application/vnd.github+json' }, timeout: budget.timeout() });
+      } catch (err) {
+        lastError = String(err.message || err);
+        if (budget.expired()) break;
+        continue;
+      }
       for (const item of netPickFiles(listing, topic.exts, 3)) {
+        if (budget.hardExpired()) break;
         try {
           if (!item.download_url) continue;
-          const text = await fetchLimited(item.download_url, { maxBytes: 120000, timeout: 20000 });
+          const text = await fetchLimited(item.download_url, { maxBytes: 120000, timeout: budget.timeout(20000) });
           if (text.trim()) texts.push(text);
-        } catch (err) { lastError = String(err.message || err); }
+        } catch (err) {
+          lastError = String(err.message || err);
+          if (budget.hardExpired()) break;
+        }
       }
-      if (texts.length >= 6) break;
+      if (texts.length >= 6 || budget.expired()) break;
     }
     return { repos, texts, error: lastError };
   }
 
-  async function gitcodeTexts(topic, query) {
+  async function gitcodeTexts(topic, query, budget) {
     const data = await fetchJson(`https://api.atomgit.com/api/v5/search?type=repo&q=${encodeURIComponent(query)}&p=1&per_page=20`,
-      { maxBytes: 900000 });
+      { maxBytes: 900000, timeout: budget.timeout() });
     const repos = (data.content || [])
       .filter((item) => item && item.path_with_namespace && item.project_type !== 'gh_mirrors')
       .slice(0, 3)
@@ -877,49 +904,67 @@ const LocalEngine = (() => {
     const texts = [];
     let lastError = '';
     for (const repo of repos) {
+      if (budget.expired()) break;
       const branch = encodeURIComponent(repo.branch);
       let listing;
       try {
         listing = await fetchJson(`https://api.gitcode.com/api/v5/repos/${repo.path}/contents/?ref=${branch}`,
-          { maxBytes: 900000 });
-      } catch (err) { lastError = String(err.message || err); continue; }
+          { maxBytes: 900000, timeout: budget.timeout() });
+      } catch (err) {
+        lastError = String(err.message || err);
+        if (budget.expired()) break;
+        continue;
+      }
       for (const item of netPickFiles(listing, topic.exts, 2)) {
+        if (budget.hardExpired()) break;
         try {
           const file = await fetchJson(`https://api.gitcode.com/api/v5/repos/${repo.path}/contents/${encodeURIComponent(item.path)}?ref=${branch}`,
-            { maxBytes: 500000 });
+            { maxBytes: 500000, timeout: budget.timeout() });
           const text = decodeBase64(file.content);
           if (text.trim()) texts.push(text);
-        } catch (err) { lastError = String(err.message || err); }
+        } catch (err) {
+          lastError = String(err.message || err);
+          if (budget.hardExpired()) break;
+        }
       }
-      if (texts.length >= 4) break;
+      if (texts.length >= 4 || budget.expired()) break;
     }
     return { repos, texts, error: lastError };
   }
 
-  async function giteeTexts(topic, query) {
+  async function giteeTexts(topic, query, budget) {
     const data = await fetchJson(`https://gitee.com/api/v5/search/repositories?q=${encodeURIComponent(query)}&sort=stars_count&order=desc&per_page=3`,
-      { maxBytes: 600000 });
+      { maxBytes: 600000, timeout: budget.timeout() });
     const repos = (Array.isArray(data) ? data : [])
       .filter((item) => item && item.full_name)
       .map((item) => ({ path: item.full_name, branch: item.default_branch || 'master' }));
     const texts = [];
     let lastError = '';
     for (const repo of repos) {
+      if (budget.expired()) break;
       const branch = encodeURIComponent(repo.branch);
       let listing;
       try {
         listing = await fetchJson(`https://gitee.com/api/v5/repos/${repo.path}/contents/?ref=${branch}`,
-          { maxBytes: 900000 });
-      } catch (err) { lastError = String(err.message || err); continue; }
+          { maxBytes: 900000, timeout: budget.timeout() });
+      } catch (err) {
+        lastError = String(err.message || err);
+        if (budget.expired()) break;
+        continue;
+      }
       for (const item of netPickFiles(listing, topic.exts, 2)) {
+        if (budget.hardExpired()) break;
         try {
           const file = await fetchJson(`https://gitee.com/api/v5/repos/${repo.path}/contents/${encodeURIComponent(item.path)}?ref=${branch}`,
-            { maxBytes: 500000 });
+            { maxBytes: 500000, timeout: budget.timeout() });
           const text = decodeBase64(file.content);
           if (text.trim()) texts.push(text);
-        } catch (err) { lastError = String(err.message || err); }
+        } catch (err) {
+          lastError = String(err.message || err);
+          if (budget.hardExpired()) break;
+        }
       }
-      if (texts.length >= 4) break;
+      if (texts.length >= 4 || budget.expired()) break;
     }
     return { repos, texts, error: lastError };
   }
@@ -929,19 +974,20 @@ const LocalEngine = (() => {
     const topic = NET_TOPICS.find((item) => item.id === body.topic) || NET_TOPICS[0];
     const keyword = String(body.keyword || '').replace(/\s+/g, ' ').trim().slice(0, 80);
     const limit = Math.max(50, Math.min(20000, Number(body.limit) || 2000));
+    const budget = makeNetworkBudget(body.duration_minutes || 5);
     const sources = Array.isArray(body.sources) && body.sources.length ? body.sources : ['github', 'gitcode', 'gitee'];
     const query = keyword || topic.query_gh || 'stars:>1000';
     const otherQuery = keyword || topic.query_other || query;
     const handlers = {
-      github: { label: 'GitHub', run: () => githubTexts(topic, query) },
-      gitcode: { label: 'GitCode', run: () => gitcodeTexts(topic, otherQuery) },
-      gitee: { label: 'Gitee', run: () => giteeTexts(topic, otherQuery) },
+      github: { label: 'GitHub', run: () => githubTexts(topic, query, budget) },
+      gitcode: { label: 'GitCode', run: () => gitcodeTexts(topic, otherQuery, budget) },
+      gitee: { label: 'Gitee', run: () => giteeTexts(topic, otherQuery, budget) },
     };
     const statuses = [];
     const records = [];
     const seen = new Set();
     for (const name of sources) {
-      if (records.length >= limit) break;
+      if (records.length >= limit || budget.expired()) break;
       const handler = handlers[name];
       if (!handler) continue;
       try {
@@ -971,6 +1017,7 @@ const LocalEngine = (() => {
           files: texts.length, chars: texts.reduce((sum, text) => sum + text.length, 0),
           message: `${repos.length} 个仓库 · ${texts.length} 个文件 · 新增 ${added} 条`,
         });
+        if (budget.expired()) break;
       } catch (err) {
         let message = String(err.message || err);
         if (err.status === 403 && name === 'github') message = 'GitHub 接口限流，请稍后再试';
@@ -980,13 +1027,19 @@ const LocalEngine = (() => {
     }
     if (!records.length) {
       const detail = statuses.map((item) => `${item.label}：${item.message}`).join('；');
-      throw new Error(`没有抓取到可用文本。${detail}`);
+      const prefix = budget.expired() ? '已到设定训练时间。' : '';
+      throw new Error(`没有抓取到可用文本。${prefix}${detail}`);
     }
     const saved = await saveDataset(`network_${topic.id}_${records.length}.jsonl`, toJsonl(records.map((text) => ({ text }))));
     return {
       ...saved, network: true, topic: topic.id, keyword,
       sources: statuses, records: records.length,
       chars: records.reduce((sum, text) => sum + text.length, 0),
+      duration_minutes: budget.minutes,
+      elapsed_seconds: Math.round((Date.now() - budget.started) / 100) / 10,
+      time_limit_reached: budget.expired(),
+      grace_limit_reached: budget.hardExpired(),
+      grace_seconds: 60,
     };
   }
 

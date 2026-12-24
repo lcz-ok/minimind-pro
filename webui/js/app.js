@@ -995,6 +995,8 @@ const S = {
   netTopic: 'code',
   netKeyword: '',
   netLimit: 2000,
+  netMinutes: 5,
+  update: { checking: false, result: null, error: '' },
 };
 
 const NAV = [
@@ -1484,11 +1486,16 @@ views.train = () => {
         <button class="btn" data-act="net-fetch">${ICONS.spark}<span>${bilingual('抓取并生成训练集', 'Fetch and build dataset')}</span></button>
       </div>
       <div class="row mt-12">
+        <label class="row text-sm" style="gap:6px">${bilingual('训练时间', 'Training time')}
+          <select class="select" id="net-minutes" style="width:105px" aria-label="${bilingual('训练时间', 'Training time')}">
+            ${[1, 5, 10, 30, 60].map((minutes) => `<option value="${minutes}" ${S.netMinutes === minutes ? 'selected' : ''}>${minutes} ${bilingual('分钟', 'min')}</option>`).join('')}
+          </select>
+        </label>
         <label class="row text-sm" style="gap:6px"><input type="checkbox" id="net-src-github" checked /> GitHub</label>
         <label class="row text-sm" style="gap:6px"><input type="checkbox" id="net-src-gitcode" checked /> GitCode</label>
         <label class="row text-sm" style="gap:6px"><input type="checkbox" id="net-src-gitee" checked /> Gitee</label>
-        <span class="text-xs muted">${bilingual('生成后会自动切换到「预训练」任务，并选中新数据集', 'After building, the task switches to Pre-train with the new dataset selected')}</span>
       </div>
+      <p class="text-xs muted mt-8 mb-0">${bilingual('到时间后不再开始新仓库，当前仓库会继续完成，最多延长 1 分钟。生成后自动切换到「预训练」并选中新数据集。', 'When time is up, no new repository starts; the current one finishes with at most 1 extra minute. The new dataset is then selected for Pre-train.')}</p>
       ${S.net ? `<div class="hint-box ${S.net.error ? 'error' : 'info'} mt-12">${ICONS.info}<span>${S.net.lines.map((line) => esc(line)).join('<br>')}</span></div>` : ''}
     </div>
 
@@ -2181,16 +2188,224 @@ function settingsFormatCard(boot) {
 function settingsAboutCard(boot) {
   return `
     <div class="card mt-16">
-      <div class="sec-head"><div><h2>关于</h2><p>MiniMind Pro 让训练 MiniMind 不必再记命令</p></div></div>
+      <div class="sec-head"><div><h2>关于</h2><p>MiniMind Pro 让训练 MiniMind 不必再记命令</p></div>
+        <button class="btn btn-ghost btn-sm" id="check-update" data-act="check-update">${ICONS.refresh}<span>检测更新</span></button></div>
       <div class="about-list">
         <div class="row"><span>版本</span><span class="mono text-xs">${esc(boot.app.version)}</span></div>
         <div class="row"><span>运行平台</span><span class="mono text-xs">${esc(boot.app.os_name)}${boot.app.android ? ' · Android' : ''}</span></div>
         <div class="row"><span>运行方式</span><span class="text-xs">${localMode ? '手机本机引擎' : '电脑引擎'}</span></div>
         <div class="row"><span>界面主题</span><span class="text-xs">${document.documentElement.dataset.theme === 'dark' ? '深色' : '浅色'}</span></div>
         <div class="row"><span>界面语言</span><span class="text-xs">${lang.current === 'en' ? 'English' : '中文'}</span></div>
-        <div class="row"><span>开源地址</span><span class="text-xs">github.com/lcz-ok/minimind-pro</span></div>
+        <div class="row"><span>开源地址</span><button class="repo-address text-xs" data-act="repo-secret" aria-label="github.com/lcz-ok/minimind-pro">github.com/lcz-ok/minimind-pro</button></div>
+      </div>
+      <div class="update-panel mt-12">
+        <span id="update-status">${esc(updateStatusText())}</span>
+        <button class="btn btn-ghost btn-sm hidden" id="open-update" data-act="open-update">${ICONS.external}<span>查看新版本</span></button>
       </div>
     </div>`;
+}
+
+function compareVersions(left, right) {
+  const a = String(left || '').replace(/^v/i, '').split(/[.+-]/).map((part) => Number(part) || 0);
+  const b = String(right || '').replace(/^v/i, '').split(/[.+-]/).map((part) => Number(part) || 0);
+  for (let i = 0; i < 3; i += 1) {
+    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0) ? 1 : -1;
+  }
+  return 0;
+}
+
+function updateStatusText() {
+  const state = S.update || {};
+  if (state.checking) return bilingual('正在检测更新…', 'Checking for updates…');
+  if (state.error) return bilingual(`检测失败：${state.error}`, `Update check failed: ${state.error}`);
+  if (!state.result) return bilingual('每次打开应用会自动检测，也可以在这里手动检测', 'Updates are checked on launch, or manually here');
+  if (state.result.update_available) {
+    return bilingual(
+      `发现新版本 ${state.result.latest_version}（当前 ${state.result.current_version}）`,
+      `Version ${state.result.latest_version} is available (current: ${state.result.current_version})`,
+    );
+  }
+  return bilingual(`当前已是最新版本（${state.result.current_version}）`, `You're up to date (${state.result.current_version})`);
+}
+
+function renderUpdateStatus() {
+  const status = $('#update-status');
+  if (status) status.textContent = updateStatusText();
+  const button = $('#check-update');
+  if (button) button.disabled = !!(S.update && S.update.checking);
+  const download = $('#open-update');
+  if (download) download.classList.toggle('hidden', !(S.update && S.update.result && S.update.result.update_available));
+}
+
+async function fetchLatestRelease() {
+  if (!localMode) return apiGet('/api/app/update');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch('https://api.github.com/repos/lcz-ok/minimind-pro/releases/latest', {
+      signal: controller.signal,
+      headers: { Accept: 'application/vnd.github+json' },
+      cache: 'no-store',
+    });
+    if (!res.ok) throw new Error(`GitHub HTTP ${res.status}`);
+    const release = await res.json();
+    const latest = String(release.tag_name || '').replace(/^v/i, '');
+    if (!latest) throw new Error(bilingual('没有读取到版本号', 'No version number returned'));
+    const current = String(S.boot.app.version || '0');
+    return {
+      current_version: current,
+      latest_version: latest,
+      update_available: compareVersions(latest, current) > 0,
+      release_url: /^https:\/\/github\.com\/lcz-ok\/minimind-pro\/releases\//.test(release.html_url || '')
+        ? release.html_url : 'https://github.com/lcz-ok/minimind-pro/releases/latest',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+let updatePromise = null;
+async function checkForUpdates(manual = false) {
+  if (updatePromise) return updatePromise;
+  S.update.checking = true;
+  S.update.error = '';
+  renderUpdateStatus();
+  updatePromise = (async () => {
+    try {
+      const result = await fetchLatestRelease();
+      S.update.result = result;
+      if (result.update_available) {
+        toast(bilingual(`发现新版本 ${result.latest_version}，可在「设置 → 关于」中查看`, `Version ${result.latest_version} is available — open Settings → About`), 'ok', 7000);
+      } else if (manual) {
+        toast(bilingual('当前已是最新版本', "You're already on the latest version"));
+      }
+    } catch (err) {
+      const message = err.name === 'AbortError' ? bilingual('连接超时，请检查网络', 'Connection timed out') : err.message;
+      S.update.error = message || String(err);
+      if (manual) toast(bilingual(`检测更新失败：${S.update.error}`, `Update check failed: ${S.update.error}`), 'err', 6000);
+    } finally {
+      S.update.checking = false;
+      renderUpdateStatus();
+      updatePromise = null;
+    }
+  })();
+  return updatePromise;
+}
+
+let repoClickCount = 0;
+let repoLastClick = 0;
+let codeRain = null;
+
+function triggerRepoSecret() {
+  const now = Date.now();
+  repoClickCount = now - repoLastClick <= 1500 ? repoClickCount + 1 : 1;
+  repoLastClick = now;
+  if (repoClickCount < 7) return;
+  repoClickCount = 0;
+  repoLastClick = 0;
+  openCodeRain();
+}
+
+function openCodeRain() {
+  if (codeRain) return;
+  const overlay = document.createElement('div');
+  overlay.className = 'code-rain';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', bilingual('黑客代码雨', 'Matrix code rain'));
+  overlay.innerHTML = `
+    <canvas aria-hidden="true"></canvas>
+    <div class="code-rain-top">
+      <div><strong>MATRIX // MINIMIND PRO</strong><span>ACCESS GRANTED · HIDDEN MODE</span></div>
+      <button class="btn btn-ghost btn-sm" data-act="close-code-rain">${ICONS.x}<span>${bilingual('返回', 'Back')}</span></button>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  const canvas = $('canvas', overlay);
+  const ctx = canvas.getContext('2d');
+  const state = {
+    el: overlay, canvas, ctx, frame: 0, lastFrame: 0, drops: [], width: 0, height: 0,
+    fontSize: 16, history: false, appListener: null, previousFocus: document.activeElement,
+    previousOverflow: document.body.style.overflow, resize: null, keydown: null,
+  };
+  codeRain = state;
+  document.body.style.overflow = 'hidden';
+
+  state.resize = () => {
+    const dpr = window.devicePixelRatio || 1;
+    state.width = window.innerWidth;
+    state.height = window.innerHeight;
+    canvas.width = Math.round(state.width * dpr);
+    canvas.height = Math.round(state.height * dpr);
+    canvas.style.width = `${state.width}px`;
+    canvas.style.height = `${state.height}px`;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    state.drops = Array.from({ length: Math.ceil(state.width / state.fontSize) }, () => Math.random() * -60);
+    ctx.fillStyle = '#000503';
+    ctx.fillRect(0, 0, state.width, state.height);
+  };
+  state.keydown = (event) => {
+    if (event.key === 'Escape') requestCloseCodeRain();
+  };
+  window.addEventListener('resize', state.resize);
+  document.addEventListener('keydown', state.keydown);
+  state.resize();
+
+  const glyphs = '01アイウエオカキクケコサシスセソタチツテトナニヌネノABCDEFXYZ{}[]<>/\\+=*#$';
+  const draw = (now) => {
+    if (codeRain !== state) return;
+    state.frame = requestAnimationFrame(draw);
+    if (now - state.lastFrame < 42) return;
+    state.lastFrame = now;
+    ctx.fillStyle = 'rgba(0, 5, 3, 0.13)';
+    ctx.fillRect(0, 0, state.width, state.height);
+    ctx.font = `${state.fontSize}px ${getComputedStyle(document.documentElement).getPropertyValue('--mono')}`;
+    state.drops.forEach((drop, index) => {
+      const x = index * state.fontSize;
+      const y = drop * state.fontSize;
+      ctx.fillStyle = Math.random() > 0.96 ? '#c8ffe8' : '#00e675';
+      ctx.shadowColor = '#00ff88';
+      ctx.shadowBlur = Math.random() > 0.96 ? 8 : 0;
+      ctx.fillText(glyphs[Math.floor(Math.random() * glyphs.length)], x, y);
+      if (y > state.height && Math.random() > 0.975) state.drops[index] = 0;
+      else state.drops[index] += 1;
+    });
+    ctx.shadowBlur = 0;
+  };
+  state.frame = requestAnimationFrame(draw);
+
+  try {
+    history.pushState({ ...(history.state || {}), codeRain: true }, '', '#/matrix');
+    state.history = true;
+  } catch { /* 部分内嵌窗口不支持修改历史记录 */ }
+  const appPlugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+  if (isNativeApp() && appPlugin && appPlugin.addListener) {
+    appPlugin.addListener('backButton', requestCloseCodeRain).then((listener) => {
+      if (codeRain === state) state.appListener = listener;
+      else listener.remove();
+    }).catch(() => {});
+  }
+  const back = $('[data-act="close-code-rain"]', overlay);
+  if (back) back.focus();
+}
+
+function requestCloseCodeRain() {
+  if (!codeRain) return;
+  if (codeRain.history && history.state && history.state.codeRain) history.back();
+  else closeCodeRain();
+}
+
+function closeCodeRain() {
+  const state = codeRain;
+  if (!state) return;
+  codeRain = null;
+  cancelAnimationFrame(state.frame);
+  window.removeEventListener('resize', state.resize);
+  document.removeEventListener('keydown', state.keydown);
+  if (state.appListener) state.appListener.remove();
+  document.body.style.overflow = state.previousOverflow;
+  state.el.remove();
+  if (state.previousFocus && state.previousFocus.isConnected) state.previousFocus.focus();
 }
 
 function localRuntimeCards(env) {
@@ -2293,6 +2508,7 @@ binders.settings = () => {
       }
     });
   }
+  renderUpdateStatus();
   if (!S.envLoaded) refreshEnv();
 };
 
@@ -2431,8 +2647,10 @@ const ACTIONS = {
     const topicEl = $('#net-topic');
     const keywordEl = $('#net-keyword');
     const limitEl = $('#net-limit');
+    const minutesEl = $('#net-minutes');
     const keyword = keywordEl ? keywordEl.value.trim() : '';
     const limit = Math.max(200, Math.min(20000, Number(limitEl && limitEl.value) || 2000));
+    const minutes = [1, 5, 10, 30, 60].includes(Number(minutesEl && minutesEl.value)) ? Number(minutesEl.value) : 5;
     const sources = ['github', 'gitcode', 'gitee'].filter((id) => {
       const box = $(`#net-src-${id}`);
       return !box || box.checked;
@@ -2440,17 +2658,24 @@ const ACTIONS = {
     if (!sources.length) { toast(bilingual('至少选择一个来源', 'Pick at least one source'), 'err'); return; }
     S.netKeyword = keyword;
     S.netLimit = limit;
+    S.netMinutes = minutes;
     S.netTopic = topicEl ? topicEl.value : 'code';
     el.disabled = true;
     toast(bilingual('正在搜索并抓取公开文本，可能需要几十秒…', 'Searching and downloading public text…'), 'ok', 8000);
     try {
       const res = await apiPost('/api/network/fetch', {
-        topic: S.netTopic, keyword, limit, sources,
+        topic: S.netTopic, keyword, limit, sources, duration_minutes: minutes,
       });
       const lines = res.sources.map((item) => {
         const mark = item.status === 'ok' ? '✓' : item.status === 'empty' ? '·' : '✕';
         return `${mark} ${item.label}：${item.message}`;
       });
+      if (res.time_limit_reached) {
+        lines.push(bilingual(
+          res.grace_limit_reached ? '已到训练时间及 1 分钟收尾上限，已保存当前结果' : '已到设定训练时间，当前仓库已收尾，未再开始新仓库',
+          res.grace_limit_reached ? 'Training and the 1-minute grace period ended; partial results were saved' : 'Time is up; the current repository finished and no new repository started',
+        ));
+      }
       lines.push(bilingual(`已生成 ${res.name}：${fmt.num(res.records)} 条`, `Built ${res.name}: ${fmt.num(res.records)} rows`));
       lines.push(bilingual('已切换到「预训练」任务并选中该数据集', 'Switched to Pre-train with the new dataset selected'));
       S.net = { lines, error: false };
@@ -2543,6 +2768,10 @@ const ACTIONS = {
     } catch (err) { toast(err.message, 'err'); }
   },
   'send-chat': () => sendChat(),
+  'check-update': () => checkForUpdates(true),
+  'open-update': () => openExternalUrl((S.update.result && S.update.result.release_url) || 'https://github.com/lcz-ok/minimind-pro/releases/latest'),
+  'repo-secret': () => triggerRepoSecret(),
+  'close-code-rain': () => requestCloseCodeRain(),
   'save-kernel': async () => {
     try {
       const path = $('#kernel-path').value.trim();
@@ -2761,6 +2990,9 @@ $('#theme-toggle').addEventListener('click', async () => {
 window.addEventListener('hashchange', () => {
   const view = location.hash.replace('#/', '');
   if (NAV.some((item) => item.id === view)) navigate(view);
+});
+window.addEventListener('popstate', () => {
+  if (codeRain) closeCodeRain();
 });
 window.addEventListener('resize', () => {
   if (S.view === 'train') {
@@ -3069,6 +3301,7 @@ async function boot() {
     const initial = location.hash.replace('#/', '') || 'dashboard';
     navigate(NAV.some((item) => item.id === initial) ? initial : 'dashboard');
     refreshEnv();
+    checkForUpdates(false);
     if (!localStorage.getItem(ONBOARD_KEY)) showOnboarding();
     else maybeShowKeepAliveGuide();
   } catch (err) {

@@ -4,6 +4,8 @@
 
 MiniMind Pro 是一个图形化的大模型训练工作台：导入数据、选择参数、启动训练、实时看 loss 曲线、管理模型产物、训练完直接对话测试 —— 全程点选完成，不用再记任何命令行参数。同一套界面同时提供 **Windows / macOS / Linux 电脑应用** 与 **Android 手机应用**，训练中途保存的权重会自动归档。
 
+> **9.0 版本**：新增启动时自动检测更新与「设置 → 关于」手动检测；网络训练可选择 1 / 5 / 10 / 30 / 60 分钟，到时间后完成当前仓库再停止，最多延长 1 分钟；电脑端在便携版之外新增 Windows 安装程序、macOS 安装镜像和 Linux 安装包。
+>
 > **8.0 版本**：安装包恢复**常规体积**，训练数据不再内置。4 个训练数据集放到 GitHub 的 `datasets-v1` 分支，需要时在「数据 → 在线数据集」里下载并导入应用内部目录；也可以直接读取**魔塔社区原版作者**发布的 MiniMind 训练数据。训练页新增**网络训练**：选择代码 / 前端 / 人工智能 / 文档 / 数学等主题，自动去 GitHub、GitCode、Gitee 搜索公开文本并生成训练集。7.0 的 10 种界面语言、训练条数与重复采样、手机本机完整引擎继续保留。
 >
 > **2.0 功能**：Linux 版本；「炫酷 / 简洁」界面风格与「中文 / English」界面语言；设置页训练文件格式说明与示例数据集生成。
@@ -35,13 +37,14 @@ MiniMind Pro 是一个图形化的大模型训练工作台：导入数据、选�
 
 到 [Releases](https://github.com/lcz-ok/minimind-pro/releases) 下载：
 
-- Windows：`MiniMindPro-*-windows-x64.zip`，解压后双击 `MiniMindPro.exe`
-- macOS（Apple Silicon）：`MiniMindPro-*-macos-apple-silicon.zip`，解压后将 `MiniMindPro.app` 拖到「应用程序」
-- macOS（Intel）：`MiniMindPro-*-macos-intel.zip`，使用方式同上
-- Linux：`MiniMindPro-*-linux-x64.tar.gz`，解压后运行 `./MiniMindPro/MiniMindPro`（或执行 `bash MiniMindPro/install.sh` 注册开始菜单图标）
+- Windows 安装版：`MiniMindPro-*-windows-x64-setup.exe`，可选择安装目录（默认 Program Files），并创建开始菜单和桌面快捷方式
+- Windows 便携版：`MiniMindPro-*-windows-x64.zip`，解压后双击 `MiniMindPro.exe`
+- macOS（Apple Silicon / Intel）：下载对应架构的 `.dmg`，打开后将 `MiniMindPro.app` 拖到「应用程序」；对应的 `.zip` 仍为便携版
+- Linux 安装版：`MiniMindPro-*-linux-x64.deb`，安装到 `/opt/minimind-pro` 并注册开始菜单；也可运行 `minimind-pro` 命令
+- Linux 便携版：`MiniMindPro-*-linux-x64.tar.gz`，解压后运行 `./MiniMindPro/MiniMindPro`（或执行 `bash MiniMindPro/install.sh` 注册开始菜单图标）
 - 手机：`MiniMindPro-*-android.apk`，安装后打开
 
-> Windows 版是免安装绿色版，第一次运行如提示“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”即可。
+> Windows 便携版是免安装绿色版，第一次运行如提示“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”即可。
 > macOS 版未签名、未公证；首次打开如提示无法验证开发者，右键 App →「打开」，或到「系统设置 → 隐私与安全性」选择「仍要打开」。
 > Linux 版不依赖系统 Python，自带运行环境；没有图形界面时会自动用默认浏览器打开。
 
@@ -118,7 +121,7 @@ TXT 转换支持：
 
 | 平台 | 默认保存位置 |
 | --- | --- |
-| 电脑 | 与应用程序**同一目录**：`out/`（权重）、`datasets/`（数据集）、`logs/`（日志）、`checkpoints/`（断点） |
+| 电脑 | 便携版默认与应用程序**同一目录**：`out/`（权重）、`datasets/`（数据集）、`logs/`（日志）、`checkpoints/`（断点）；安装版在程序目录不可写时使用用户目录 `~/MiniMindPro/` |
 | 手机 | 下载目录：`Download/MiniMindPro/` 下同名结构 |
 
 手机上从远程电脑下载权重时，会保存到系统下载目录（`Download/MiniMindPro/`）。
@@ -161,9 +164,10 @@ TXT 转换支持：
 
 1. 选择主题：代码、前端、人工智能、文档、数学，或填写自定义关键词；
 2. 选择来源：GitHub、GitCode、Gitee（可多选）；
-3. 填写目标条数，点「抓取并生成训练集」。
+3. 填写目标条数，选择 1 / 5 / 10 / 30 / 60 分钟的训练时间；
+4. 点「抓取并生成训练集」。
 
-应用会搜索公开仓库，读取其中的代码 / 文档，按约 1000 字切成 `{"text": ...}` 预训练语料，去重后保存为 `network_<主题>_<条数>.jsonl`，并自动切换到「预训练」任务、选中新数据集。单个来源被限流或没有结果时会在卡片里给出提示，不影响其他来源。
+应用会搜索公开仓库，读取其中的代码 / 文档，按约 1000 字切成 `{"text": ...}` 预训练语料，去重后保存为 `network_<主题>_<条数>.jsonl`，并自动切换到「预训练」任务、选中新数据集。到设定时间后不再开始新仓库，正在处理的仓库会继续完成，最多延长 1 分钟；提前达到目标条数时会提前结束。单个来源被限流或没有结果时会在卡片里给出提示，不影响其他来源。
 
 ### 界面语言
 
@@ -239,7 +243,7 @@ minimind-pro/
 
 ## 构建
 
-- Windows（zip）、macOS（Intel / Apple Silicon `.app` zip）、Linux（tar.gz）与 Android（APK）安装包由 GitHub Actions 自动构建（`.github/workflows/build.yml`），推送 `v*` 标签即自动发布 Release。
+- Windows（便携 zip + NSIS 安装 exe）、macOS（Intel / Apple Silicon 便携 zip + 安装 dmg）、Linux（便携 tar.gz + 安装 deb）与 Android（APK）由 GitHub Actions 自动构建（`.github/workflows/build.yml`），推送 `v*` 标签即自动发布 Release。
 - 同一个流水线会运行 `scripts/gen_offline_data.py`，把压缩后的训练数据推送到 `datasets-v1` 分支，供「在线数据集」下载；安装包本身不包含这些数据，APK 体积校验上限为 60 MB。
 - 本地构建 APK：`cd mobile && npm ci && npm run sync:android && cd android && ./gradlew assembleDebug`。
 - 本地构建 Linux 包：`pip install pyinstaller && pyinstaller --onedir --name MiniMindPro --add-data "webui:webui" --add-data "engine/chat_worker.py:engine" run.py`。

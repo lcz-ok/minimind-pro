@@ -35,15 +35,28 @@ jobs:
             --hidden-import clr `
             run.py
 
-      - name: 压缩发布包
+      - name: 压缩便携发布包
         run: |
           Copy-Item README.md dist/MiniMindPro/README.md -Force
           Compress-Archive -Path dist/MiniMindPro/* -DestinationPath MiniMindPro-${{ github.ref_name }}-windows-x64.zip -Force
 
+      - name: 安装 NSIS
+        run: choco install nsis --yes --no-progress
+
+      - name: 打包 Windows 安装程序
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) { $makensis = "makensis" }
+          & $makensis "/DVERSION=$version" "/DOUTFILE=MiniMindPro-${{ github.ref_name }}-windows-x64-setup.exe" scripts/windows_installer.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - uses: actions/upload-artifact@v4
         with:
           name: windows-build
-          path: MiniMindPro-*-windows-x64.zip
+          path: |
+            MiniMindPro-*-windows-x64.zip
+            MiniMindPro-*-windows-x64-setup.exe
 
   android:
     name: Android 手机版
@@ -122,10 +135,46 @@ jobs:
           chmod +x dist/MiniMindPro/install.sh dist/MiniMindPro/MiniMindPro
           tar -czf "MiniMindPro-${{ github.ref_name }}-linux-x64.tar.gz" -C dist MiniMindPro
 
+      - name: 打包 Linux 安装程序
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          root="build/deb"
+          mkdir -p "$root/DEBIAN" "$root/opt/minimind-pro" "$root/usr/bin" \
+            "$root/usr/share/applications" "$root/usr/share/icons/hicolor/512x512/apps"
+          cp -a dist/MiniMindPro/. "$root/opt/minimind-pro/"
+          ln -s /opt/minimind-pro/MiniMindPro "$root/usr/bin/minimind-pro"
+          cp webui/assets/icon-512.png "$root/usr/share/icons/hicolor/512x512/apps/minimind-pro.png"
+          installed_size=$(du -sk "$root/opt/minimind-pro" | cut -f1)
+          cat > "$root/DEBIAN/control" <<EOF
+          Package: minimind-pro
+          Version: $version
+          Section: utils
+          Priority: optional
+          Architecture: amd64
+          Installed-Size: $installed_size
+          Maintainer: lcz-ok
+          Description: Graphical training workbench for MiniMind
+          EOF
+          cat > "$root/usr/share/applications/minimind-pro.desktop" <<EOF
+          [Desktop Entry]
+          Type=Application
+          Name=MiniMind Pro
+          Comment=Graphical training workbench for MiniMind
+          Exec=/opt/minimind-pro/MiniMindPro
+          Icon=minimind-pro
+          Terminal=false
+          Categories=Development;Education;
+          EOF
+          find "$root" -type d -exec chmod 755 {} \;
+          chmod 644 "$root/DEBIAN/control" "$root/usr/share/applications/minimind-pro.desktop"
+          dpkg-deb --root-owner-group --build "$root" "MiniMindPro-${{ github.ref_name }}-linux-x64.deb"
+
       - uses: actions/upload-artifact@v4
         with:
           name: linux-build
-          path: MiniMindPro-*-linux-x64.tar.gz
+          path: |
+            MiniMindPro-*-linux-x64.tar.gz
+            MiniMindPro-*-linux-x64.deb
 
   macos:
     name: macOS 桌面版 (${{ matrix.arch }})
@@ -171,14 +220,24 @@ jobs:
             --collect-all webview \
             run.py
 
-      - name: 压缩发布包
+      - name: 压缩便携发布包
         run: |
           ditto -c -k --keepParent dist/MiniMindPro.app "MiniMindPro-${{ github.ref_name }}-macos-${{ matrix.arch }}.zip"
+
+      - name: 打包 macOS 安装镜像
+        run: |
+          mkdir -p build/dmg
+          ditto dist/MiniMindPro.app build/dmg/MiniMindPro.app
+          ln -s /Applications build/dmg/Applications
+          hdiutil create -volname "MiniMind Pro" -srcfolder build/dmg -ov -format UDZO \
+            "MiniMindPro-${{ github.ref_name }}-macos-${{ matrix.arch }}.dmg"
 
       - uses: actions/upload-artifact@v4
         with:
           name: macos-build-${{ matrix.arch }}
-          path: MiniMindPro-*-macos-*.zip
+          path: |
+            MiniMindPro-*-macos-*.zip
+            MiniMindPro-*-macos-*.dmg
 
   datasets:
     name: 训练数据集（datasets-v1 分支）
@@ -248,4 +307,4 @@ jobs:
           find dist -type f -maxdepth 3 | sed 's/^/资产：/'
           gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 || \
             gh release create "$TAG" --repo "$REPO" --title "MiniMind Pro $TAG" --notes "MiniMind Pro $TAG 安装包"
-          find dist -type f \( -name "*.zip" -o -name "*.apk" -o -name "*.tar.gz" \) -exec gh release upload "$TAG" {} --repo "$REPO" --clobber \;
+          find dist -type f \( -name "*.zip" -o -name "*.apk" -o -name "*.tar.gz" -o -name "*.exe" -o -name "*.dmg" -o -name "*.deb" \) -exec gh release upload "$TAG" {} --repo "$REPO" --clobber \;

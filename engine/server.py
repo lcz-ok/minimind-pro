@@ -172,6 +172,11 @@ class Handler(BaseHTTPRequestHandler):
         since = int((qs.get("since") or ["0"])[0])
         if path == "/api/health":
             return {"ok": True, "version": paths.VERSION}
+        if path == "/api/app/update":
+            try:
+                return online.check_update()
+            except Exception as exc:
+                raise ApiError(f"检测更新失败：{exc}", 503)
         if path == "/api/bootstrap":
             return {
                 "app": {"name": paths.APP_NAME, "version": paths.VERSION, **envcheck.system_info()},

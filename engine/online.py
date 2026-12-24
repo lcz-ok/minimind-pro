@@ -10,12 +10,14 @@ import gzip
 import hashlib
 import json
 import re
+import time
 import urllib.parse
 import urllib.request
 
 from . import datasets, paths
 
 GITHUB_REPO = "lcz-ok/minimind-pro"
+LATEST_RELEASE_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
 GITHUB_BASE = f"https://raw.githubusercontent.com/{GITHUB_REPO}/datasets-v1"
 GITHUB_MIRROR = f"https://cdn.jsdelivr.net/gh/{GITHUB_REPO}@datasets-v1"
 
@@ -108,6 +110,29 @@ NET_TOPICS = [
 
 UA = f"MiniMindPro/{paths.VERSION}"
 MAX_COUNT = 200000
+NETWORK_GRACE_SECONDS = 60
+
+
+class _NetworkBudget:
+    """网络训练计时：普通截止后收尾当前仓库，硬截止多给 60 秒。"""
+
+    def __init__(self, minutes: int):
+        self.minutes = max(1, min(120, int(minutes or 5)))
+        self.started = time.monotonic()
+        self.deadline = self.started + self.minutes * 60
+        self.hard_deadline = self.deadline + NETWORK_GRACE_SECONDS
+
+    def expired(self) -> bool:
+        return time.monotonic() >= self.deadline
+
+    def hard_expired(self) -> bool:
+        return time.monotonic() >= self.hard_deadline
+
+    def timeout(self, default: int = 45) -> float:
+        remaining = self.hard_deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("已达到训练时长及 1 分钟收尾上限")
+        return min(float(default), remaining)
 
 
 def catalog() -> dict:
@@ -146,6 +171,34 @@ def _read_limited(url: str, max_bytes: int, headers: dict = None, timeout: int =
 def _read_json(url: str, max_bytes: int = 800000, headers: dict = None, timeout: int = 25):
     raw = _read_limited(url, max_bytes, headers, timeout)
     return json.loads(raw.decode("utf-8", errors="replace"))
+
+
+def _version_tuple(value: str):
+    parts = re.split(r"[.+-]", value.lstrip("vV"))
+    numbers = []
+    for part in parts[:3]:
+        match = re.match(r"\d+", part)
+        numbers.append(int(match.group(0)) if match else 0)
+    return tuple((numbers + [0, 0, 0])[:3])
+
+
+def check_update() -> dict:
+    """通过 releases/latest 重定向检测版本，避免 GitHub REST API 匿名限额。"""
+    response = _open(LATEST_RELEASE_URL, timeout=12)
+    try:
+        release_url = response.geturl()
+    finally:
+        response.close()
+    match = re.search(r"/releases/tag/v?([^/]+)$", release_url)
+    if not match:
+        raise ValueError("没有从发布页读取到版本号")
+    latest = urllib.parse.unquote(match.group(1)).lstrip("vV")
+    return {
+        "current_version": paths.VERSION,
+        "latest_version": latest,
+        "update_available": _version_tuple(latest) > _version_tuple(paths.VERSION),
+        "release_url": release_url,
+    }
 
 
 def _parse_lines(text: str, wanted: int):
@@ -293,10 +346,10 @@ def _pick_files(listing, exts, limit: int):
     return picked
 
 
-def _github_texts(topic: dict, query: str):
+def _github_texts(topic: dict, query: str, budget: _NetworkBudget):
     url = ("https://api.github.com/search/repositories?q=" + urllib.parse.quote(query)
            + "&sort=stars&order=desc&per_page=3")
-    data = _read_json(url, 600000, {"Accept": "application/vnd.github+json"})
+    data = _read_json(url, 600000, {"Accept": "application/vnd.github+json"}, timeout=budget.timeout(25))
     repos = [
         {"path": item["full_name"], "branch": item.get("default_branch") or "main"}
         for item in data.get("items") or []
@@ -304,32 +357,40 @@ def _github_texts(topic: dict, query: str):
     texts = []
     last_error = ""
     for repo in repos:
+        if budget.expired():
+            break
         try:
             listing = _read_json(
                 f"https://api.github.com/repos/{repo['path']}/contents?ref={urllib.parse.quote(repo['branch'])}",
-                900000, {"Accept": "application/vnd.github+json"},
+                900000, {"Accept": "application/vnd.github+json"}, timeout=budget.timeout(25),
             )
         except Exception as exc:
             last_error = str(exc)
+            if budget.expired():
+                break
             continue
         for item in _pick_files(listing, topic["exts"], 3):
+            if budget.hard_expired():
+                break
             try:
-                raw = _read_limited(item["download_url"], 120000, timeout=20)
+                raw = _read_limited(item["download_url"], 120000, timeout=budget.timeout(20))
                 text = raw.decode("utf-8", errors="replace")
                 if text.strip():
                     texts.append(text)
             except Exception as exc:
                 last_error = str(exc)
+                if budget.hard_expired():
+                    break
                 continue
-        if len(texts) >= 6:
+        if len(texts) >= 6 or budget.expired():
             break
     return repos, texts, last_error
 
 
-def _gitcode_texts(topic: dict, query: str):
+def _gitcode_texts(topic: dict, query: str, budget: _NetworkBudget):
     url = ("https://api.atomgit.com/api/v5/search?type=repo&q=" + urllib.parse.quote(query)
            + "&p=1&per_page=20")
-    data = _read_json(url, 900000)
+    data = _read_json(url, 900000, timeout=budget.timeout(25))
     repos = [
         {"path": item.get("path_with_namespace") or "", "branch": item.get("default_branches") or "master"}
         for item in data.get("content") or []
@@ -338,32 +399,42 @@ def _gitcode_texts(topic: dict, query: str):
     texts = []
     last_error = ""
     for repo in repos:
+        if budget.expired():
+            break
         branch = urllib.parse.quote(repo["branch"])
         try:
-            listing = _read_json(f"https://api.gitcode.com/api/v5/repos/{repo['path']}/contents/?ref={branch}", 900000)
+            listing = _read_json(
+                f"https://api.gitcode.com/api/v5/repos/{repo['path']}/contents/?ref={branch}",
+                900000, timeout=budget.timeout(25))
         except Exception as exc:
             last_error = str(exc)
+            if budget.expired():
+                break
             continue
         for item in _pick_files(listing, topic["exts"], 2):
+            if budget.hard_expired():
+                break
             try:
                 data = _read_json(
                     f"https://api.gitcode.com/api/v5/repos/{repo['path']}/contents/"
-                    f"{urllib.parse.quote(item['path'])}?ref={branch}", 500000)
+                    f"{urllib.parse.quote(item['path'])}?ref={branch}", 500000, timeout=budget.timeout(25))
                 text = base64.b64decode(data.get("content") or "").decode("utf-8", errors="replace")
                 if text.strip():
                     texts.append(text)
             except Exception as exc:
                 last_error = str(exc)
+                if budget.hard_expired():
+                    break
                 continue
-        if len(texts) >= 4:
+        if len(texts) >= 4 or budget.expired():
             break
     return repos, texts, last_error
 
 
-def _gitee_texts(topic: dict, query: str):
+def _gitee_texts(topic: dict, query: str, budget: _NetworkBudget):
     data = _read_json(
         "https://gitee.com/api/v5/search/repositories?q=" + urllib.parse.quote(query)
-        + "&sort=stars_count&order=desc&per_page=3", 600000)
+        + "&sort=stars_count&order=desc&per_page=3", 600000, timeout=budget.timeout(25))
     repos = [
         {"path": item.get("full_name") or "", "branch": item.get("default_branch") or "master"}
         for item in (data if isinstance(data, list) else []) if item.get("full_name")
@@ -371,24 +442,34 @@ def _gitee_texts(topic: dict, query: str):
     texts = []
     last_error = ""
     for repo in repos:
+        if budget.expired():
+            break
         branch = urllib.parse.quote(repo["branch"])
         try:
-            listing = _read_json(f"https://gitee.com/api/v5/repos/{repo['path']}/contents/?ref={branch}", 900000)
+            listing = _read_json(
+                f"https://gitee.com/api/v5/repos/{repo['path']}/contents/?ref={branch}",
+                900000, timeout=budget.timeout(25))
         except Exception as exc:
             last_error = str(exc)
+            if budget.expired():
+                break
             continue
         for item in _pick_files(listing, topic["exts"], 2):
+            if budget.hard_expired():
+                break
             try:
                 data = _read_json(
                     f"https://gitee.com/api/v5/repos/{repo['path']}/contents/"
-                    f"{urllib.parse.quote(item['path'])}?ref={branch}", 500000)
+                    f"{urllib.parse.quote(item['path'])}?ref={branch}", 500000, timeout=budget.timeout(25))
                 text = base64.b64decode(data.get("content") or "").decode("utf-8", errors="replace")
                 if text.strip():
                     texts.append(text)
             except Exception as exc:
                 last_error = str(exc)
+                if budget.hard_expired():
+                    break
                 continue
-        if len(texts) >= 4:
+        if len(texts) >= 4 or budget.expired():
             break
     return repos, texts, last_error
 
@@ -398,19 +479,22 @@ def network_fetch(payload: dict) -> dict:
     topic = next((item for item in NET_TOPICS if item["id"] == topic_id), NET_TOPICS[0])
     keyword = re.sub(r"\s+", " ", str(payload.get("keyword") or "")).strip()[:80]
     limit = max(50, min(20000, int(payload.get("limit") or 2000)))
+    budget = _NetworkBudget(payload.get("duration_minutes") or 5)
     sources = [str(item) for item in (payload.get("sources") or ["github", "gitcode", "gitee"])]
     query = keyword or topic["query_gh"] or "stars:>1000"
     other_query = keyword or topic["query_other"] or query
 
     handlers = {
-        "github": ("GitHub", lambda: _github_texts(topic, query)),
-        "gitcode": ("GitCode", lambda: _gitcode_texts(topic, other_query)),
-        "gitee": ("Gitee", lambda: _gitee_texts(topic, other_query)),
+        "github": ("GitHub", lambda: _github_texts(topic, query, budget)),
+        "gitcode": ("GitCode", lambda: _gitcode_texts(topic, other_query, budget)),
+        "gitee": ("Gitee", lambda: _gitee_texts(topic, other_query, budget)),
     }
     statuses = []
     records = []
     seen = set()
     for name in sources:
+        if budget.expired():
+            break
         if name not in handlers:
             continue
         label, handler = handlers[name]
@@ -450,11 +534,13 @@ def network_fetch(payload: dict) -> dict:
         statuses.append(_status(
             name, label, "ok",
             f"{len(repos)} 个仓库 · {len(texts)} 个文件 · 新增 {added} 条", len(texts), chars))
-        if len(records) >= limit:
+        if len(records) >= limit or budget.expired():
             break
 
     if not records:
         detail = "；".join(f"{item['label']}：{item['message']}" for item in statuses)
+        if budget.expired():
+            detail = "已到设定训练时间。 " + detail
         raise ValueError("没有抓取到可用文本。 " + detail)
 
     lines = [json.dumps({"text": chunk}, ensure_ascii=False) for chunk in records]
@@ -463,5 +549,10 @@ def network_fetch(payload: dict) -> dict:
         "network": True, "topic": topic_id, "keyword": keyword,
         "sources": statuses, "records": len(records),
         "chars": sum(len(chunk) for chunk in records),
+        "duration_minutes": budget.minutes,
+        "elapsed_seconds": round(time.monotonic() - budget.started, 1),
+        "time_limit_reached": budget.expired(),
+        "grace_limit_reached": budget.hard_expired(),
+        "grace_seconds": NETWORK_GRACE_SECONDS,
     })
     return saved
