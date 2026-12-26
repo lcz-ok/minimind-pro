@@ -561,15 +561,15 @@ html[data-theme="light"] .chat-composer textarea { background: #fff; }
 .update-panel > span { min-width: 0; }
 .code-rain { position: fixed; inset: 0; z-index: 1000; overflow: hidden; background: #000503; color: #9dffcf; }
 .code-rain canvas { position: absolute; inset: 0; display: block; }
-.code-rain-top {
-  position: absolute; inset: 0 0 auto; z-index: 1; display: flex; align-items: center; justify-content: space-between;
-  gap: 16px; padding: calc(18px + env(safe-area-inset-top)) calc(22px + env(safe-area-inset-right)) 30px calc(22px + env(safe-area-inset-left));
-  background: linear-gradient(180deg, rgba(0, 8, 5, 0.95), transparent); font-family: var(--mono);
+.code-rain-back {
+  position: absolute; z-index: 1; left: calc(14px + env(safe-area-inset-left)); bottom: calc(14px + env(safe-area-inset-bottom));
+  padding: 6px 14px; border-radius: 999px; border: 1px solid rgba(0, 255, 136, 0.32);
+  background: rgba(0, 20, 12, 0.72); color: #9dffcf; font-family: var(--mono); font-size: 11px;
+  letter-spacing: 1px; cursor: pointer; backdrop-filter: blur(4px); transition: 0.18s;
 }
-.code-rain-top strong { display: block; color: #b9ffda; font-size: 13px; letter-spacing: 2px; text-shadow: 0 0 12px #00ff88; }
-.code-rain-top span { display: block; margin-top: 2px; color: #42ba79; font-size: 10px; letter-spacing: 1.5px; }
-.code-rain .btn { flex: none; border-color: rgba(0, 255, 136, 0.35); color: #b9ffda; background: rgba(0, 30, 17, 0.75); }
-.code-rain .btn:hover { border-color: #00e675; background: rgba(0, 60, 32, 0.85); }
+.code-rain-back:hover, .code-rain-back:focus-visible {
+  border-color: #00e675; background: rgba(0, 45, 24, 0.86); outline: none;
+}
 
 /* ---------------------------------------------------------------- 弹窗 / 提示 */
 .modal-mask {

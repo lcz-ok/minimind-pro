@@ -110,28 +110,34 @@ NET_TOPICS = [
 
 UA = f"MiniMindPro/{paths.VERSION}"
 MAX_COUNT = 200000
-NETWORK_GRACE_SECONDS = 60
+MAX_BROWSE_REPOS = 30
 
 
-class _NetworkBudget:
-    """网络训练计时：普通截止后收尾当前仓库，硬截止多给 60 秒。"""
+class _RepoBudget:
+    """网络训练按仓库数量浏览：每处理完一个仓库计数减一，并保留超时兜底。"""
 
-    def __init__(self, minutes: int):
-        self.minutes = max(1, min(120, int(minutes or 5)))
+    def __init__(self, count: int):
+        self.count = max(1, min(MAX_BROWSE_REPOS, int(count or 3)))
+        self.left = self.count
+        self.browsed = 0
         self.started = time.monotonic()
-        self.deadline = self.started + self.minutes * 60
-        self.hard_deadline = self.deadline + NETWORK_GRACE_SECONDS
+        self.deadline = self.started + 60 + self.count * 30
 
-    def expired(self) -> bool:
+    def take(self) -> bool:
+        return self.left > 0 and not self.timed_out()
+
+    def done(self):
+        if self.left > 0:
+            self.left -= 1
+        self.browsed += 1
+
+    def timed_out(self) -> bool:
         return time.monotonic() >= self.deadline
 
-    def hard_expired(self) -> bool:
-        return time.monotonic() >= self.hard_deadline
-
-    def timeout(self, default: int = 45) -> float:
-        remaining = self.hard_deadline - time.monotonic()
+    def timeout(self, default: int = 25) -> float:
+        remaining = self.deadline - time.monotonic()
         if remaining <= 0:
-            raise TimeoutError("已达到训练时长及 1 分钟收尾上限")
+            raise TimeoutError("浏览超时，已保存当前结果")
         return min(float(default), remaining)
 
 
@@ -346,18 +352,19 @@ def _pick_files(listing, exts, limit: int):
     return picked
 
 
-def _github_texts(topic: dict, query: str, budget: _NetworkBudget):
+def _github_texts(topic: dict, query: str, budget: _RepoBudget, per_repo: int = 3):
+    per_page = max(3, min(30, budget.left))
     url = ("https://api.github.com/search/repositories?q=" + urllib.parse.quote(query)
-           + "&sort=stars&order=desc&per_page=3")
+           + f"&sort=stars&order=desc&per_page={per_page}")
     data = _read_json(url, 600000, {"Accept": "application/vnd.github+json"}, timeout=budget.timeout(25))
     repos = [
         {"path": item["full_name"], "branch": item.get("default_branch") or "main"}
         for item in data.get("items") or []
-    ]
-    texts = []
+    ][:budget.left]
+    files = []
     last_error = ""
     for repo in repos:
-        if budget.expired():
+        if not budget.take():
             break
         try:
             listing = _read_json(
@@ -366,28 +373,22 @@ def _github_texts(topic: dict, query: str, budget: _NetworkBudget):
             )
         except Exception as exc:
             last_error = str(exc)
-            if budget.expired():
-                break
             continue
-        for item in _pick_files(listing, topic["exts"], 3):
-            if budget.hard_expired():
-                break
+        budget.done()
+        for item in _pick_files(listing, topic["exts"], per_repo):
             try:
                 raw = _read_limited(item["download_url"], 120000, timeout=budget.timeout(20))
                 text = raw.decode("utf-8", errors="replace")
                 if text.strip():
-                    texts.append(text)
+                    files.append({"path": item.get("path") or item.get("name") or repo["path"], "text": text})
             except Exception as exc:
                 last_error = str(exc)
-                if budget.hard_expired():
-                    break
-                continue
-        if len(texts) >= 6 or budget.expired():
+        if not budget.left:
             break
-    return repos, texts, last_error
+    return repos, files, last_error
 
 
-def _gitcode_texts(topic: dict, query: str, budget: _NetworkBudget):
+def _gitcode_texts(topic: dict, query: str, budget: _RepoBudget, per_repo: int = 3):
     url = ("https://api.atomgit.com/api/v5/search?type=repo&q=" + urllib.parse.quote(query)
            + "&p=1&per_page=20")
     data = _read_json(url, 900000, timeout=budget.timeout(25))
@@ -395,11 +396,11 @@ def _gitcode_texts(topic: dict, query: str, budget: _NetworkBudget):
         {"path": item.get("path_with_namespace") or "", "branch": item.get("default_branches") or "master"}
         for item in data.get("content") or []
         if item.get("path_with_namespace") and item.get("project_type") != "gh_mirrors"
-    ][:3]
-    texts = []
+    ][:budget.left]
+    files = []
     last_error = ""
     for repo in repos:
-        if budget.expired():
+        if not budget.take():
             break
         branch = urllib.parse.quote(repo["branch"])
         try:
@@ -408,41 +409,36 @@ def _gitcode_texts(topic: dict, query: str, budget: _NetworkBudget):
                 900000, timeout=budget.timeout(25))
         except Exception as exc:
             last_error = str(exc)
-            if budget.expired():
-                break
             continue
-        for item in _pick_files(listing, topic["exts"], 2):
-            if budget.hard_expired():
-                break
+        budget.done()
+        for item in _pick_files(listing, topic["exts"], per_repo):
             try:
                 data = _read_json(
                     f"https://api.gitcode.com/api/v5/repos/{repo['path']}/contents/"
                     f"{urllib.parse.quote(item['path'])}?ref={branch}", 500000, timeout=budget.timeout(25))
                 text = base64.b64decode(data.get("content") or "").decode("utf-8", errors="replace")
                 if text.strip():
-                    texts.append(text)
+                    files.append({"path": item.get("path") or item.get("name") or repo["path"], "text": text})
             except Exception as exc:
                 last_error = str(exc)
-                if budget.hard_expired():
-                    break
-                continue
-        if len(texts) >= 4 or budget.expired():
+        if not budget.left:
             break
-    return repos, texts, last_error
+    return repos, files, last_error
 
 
-def _gitee_texts(topic: dict, query: str, budget: _NetworkBudget):
+def _gitee_texts(topic: dict, query: str, budget: _RepoBudget, per_repo: int = 3):
+    per_page = max(3, min(30, budget.left))
     data = _read_json(
         "https://gitee.com/api/v5/search/repositories?q=" + urllib.parse.quote(query)
-        + "&sort=stars_count&order=desc&per_page=3", 600000, timeout=budget.timeout(25))
+        + f"&sort=stars_count&order=desc&per_page={per_page}", 600000, timeout=budget.timeout(25))
     repos = [
         {"path": item.get("full_name") or "", "branch": item.get("default_branch") or "master"}
         for item in (data if isinstance(data, list) else []) if item.get("full_name")
-    ]
-    texts = []
+    ][:budget.left]
+    files = []
     last_error = ""
     for repo in repos:
-        if budget.expired():
+        if not budget.take():
             break
         branch = urllib.parse.quote(repo["branch"])
         try:
@@ -451,55 +447,62 @@ def _gitee_texts(topic: dict, query: str, budget: _NetworkBudget):
                 900000, timeout=budget.timeout(25))
         except Exception as exc:
             last_error = str(exc)
-            if budget.expired():
-                break
             continue
-        for item in _pick_files(listing, topic["exts"], 2):
-            if budget.hard_expired():
-                break
+        budget.done()
+        for item in _pick_files(listing, topic["exts"], per_repo):
             try:
                 data = _read_json(
                     f"https://gitee.com/api/v5/repos/{repo['path']}/contents/"
                     f"{urllib.parse.quote(item['path'])}?ref={branch}", 500000, timeout=budget.timeout(25))
                 text = base64.b64decode(data.get("content") or "").decode("utf-8", errors="replace")
                 if text.strip():
-                    texts.append(text)
+                    files.append({"path": item.get("path") or item.get("name") or repo["path"], "text": text})
             except Exception as exc:
                 last_error = str(exc)
-                if budget.hard_expired():
-                    break
-                continue
-        if len(texts) >= 4 or budget.expired():
+        if not budget.left:
             break
-    return repos, texts, last_error
+    return repos, files, last_error
+
+
+def _sft_record(path: str, chunk: str) -> dict:
+    subject = (path or "这段内容").strip()
+    return {
+        "conversations": [
+            {"role": "user", "content": f"请阅读 {subject} 并说明它的内容与用途。"},
+            {"role": "assistant", "content": chunk},
+        ]
+    }
 
 
 def network_fetch(payload: dict) -> dict:
     topic_id = str(payload.get("topic") or "code")
     topic = next((item for item in NET_TOPICS if item["id"] == topic_id), NET_TOPICS[0])
+    task = "sft" if str(payload.get("task") or "").lower() in ("sft", "finetune", "fine-tune") else "pretrain"
     keyword = re.sub(r"\s+", " ", str(payload.get("keyword") or "")).strip()[:80]
     limit = max(50, min(20000, int(payload.get("limit") or 2000)))
-    budget = _NetworkBudget(payload.get("duration_minutes") or 5)
+    budget = _RepoBudget(payload.get("count") or 3)
     sources = [str(item) for item in (payload.get("sources") or ["github", "gitcode", "gitee"])]
     query = keyword or topic["query_gh"] or "stars:>1000"
     other_query = keyword or topic["query_other"] or query
 
     handlers = {
-        "github": ("GitHub", lambda: _github_texts(topic, query, budget)),
-        "gitcode": ("GitCode", lambda: _gitcode_texts(topic, other_query, budget)),
-        "gitee": ("Gitee", lambda: _gitee_texts(topic, other_query, budget)),
+        "github": ("GitHub", lambda: _github_texts(topic, query, budget, 3)),
+        "gitcode": ("GitCode", lambda: _gitcode_texts(topic, other_query, budget, 3)),
+        "gitee": ("Gitee", lambda: _gitee_texts(topic, other_query, budget, 3)),
     }
     statuses = []
-    records = []
+    lines = []
     seen = set()
+    chars_total = 0
     for name in sources:
-        if budget.expired():
+        if not budget.take():
             break
         if name not in handlers:
             continue
         label, handler = handlers[name]
+        before = budget.browsed
         try:
-            repos, texts, last_error = handler()
+            repos, files, last_error = handler()
         except Exception as exc:
             message = str(exc)
             if "403" in message and name == "github":
@@ -508,51 +511,54 @@ def network_fetch(payload: dict) -> dict:
                 message = "请求过于频繁，被来源限流"
             statuses.append(_status(name, label, "error", message[:160]))
             continue
-        chars = sum(len(text) for text in texts)
-        if not texts:
+        used = budget.browsed - before
+        if not files:
             if last_error and ("429" in last_error or "403" in last_error):
                 detail = "接口限流，请稍后再试"
             elif repos:
                 detail = "仓库里没有可读取的文本文件"
             else:
                 detail = "没有搜到匹配的仓库"
-            statuses.append(_status(name, label, "empty", detail))
+            statuses.append(_status(name, label, "empty", detail, 0, 0))
             continue
         added = 0
-        for text in texts:
-            for chunk in _chunk_text(text):
+        chars = sum(len(entry["text"]) for entry in files)
+        for entry in files:
+            for chunk in _chunk_text(entry["text"]):
                 digest = hashlib.sha1(chunk.encode("utf-8", errors="replace")).hexdigest()
                 if digest in seen:
                     continue
                 seen.add(digest)
-                records.append(chunk)
+                record = _sft_record(entry["path"], chunk) if task == "sft" else {"text": chunk}
+                lines.append(json.dumps(record, ensure_ascii=False))
+                chars_total += len(chunk)
                 added += 1
-                if len(records) >= limit:
+                if len(lines) >= limit:
                     break
-            if len(records) >= limit:
+            if len(lines) >= limit:
                 break
         statuses.append(_status(
             name, label, "ok",
-            f"{len(repos)} 个仓库 · {len(texts)} 个文件 · 新增 {added} 条", len(texts), chars))
-        if len(records) >= limit or budget.expired():
+            f"{used} 个仓库 · {len(files)} 个文件 · 新增 {added} 条", len(files), chars))
+        if len(lines) >= limit or not budget.left:
             break
 
-    if not records:
+    if not lines:
         detail = "；".join(f"{item['label']}：{item['message']}" for item in statuses)
-        if budget.expired():
-            detail = "已到设定训练时间。 " + detail
+        if budget.timed_out():
+            detail = "浏览超时，已保留当前结果。 " + detail
+        elif not budget.left:
+            detail = "已完成设定的仓库浏览数量。 " + detail
         raise ValueError("没有抓取到可用文本。 " + detail)
 
-    lines = [json.dumps({"text": chunk}, ensure_ascii=False) for chunk in records]
-    saved = datasets.save_lines(lines, f"network_{topic_id}_{len(records)}.jsonl")
+    saved = datasets.save_lines(lines, f"network_{task}_{topic_id}_{len(lines)}.jsonl")
     saved.update({
-        "network": True, "topic": topic_id, "keyword": keyword,
-        "sources": statuses, "records": len(records),
-        "chars": sum(len(chunk) for chunk in records),
-        "duration_minutes": budget.minutes,
+        "network": True, "task": task, "topic": topic_id, "keyword": keyword,
+        "sources": statuses, "records": len(lines), "chars": chars_total,
+        "repo_count": budget.count,
+        "repos_browsed": budget.browsed,
+        "max_rows": limit,
+        "timed_out": budget.timed_out(),
         "elapsed_seconds": round(time.monotonic() - budget.started, 1),
-        "time_limit_reached": budget.expired(),
-        "grace_limit_reached": budget.hard_expired(),
-        "grace_seconds": NETWORK_GRACE_SECONDS,
     })
     return saved

@@ -995,7 +995,9 @@ const S = {
   netTopic: 'code',
   netKeyword: '',
   netLimit: 2000,
-  netMinutes: 5,
+  netCount: 3,
+  netTask: 'pretrain',
+  trainMode: 'file',
   update: { checking: false, result: null, error: '' },
 };
 
@@ -1459,6 +1461,41 @@ function ensureParams() {
   return S.params[S.task];
 }
 
+function networkTrainingCard(netTopics) {
+  const task = S.netTask === 'sft' ? 'sft' : 'pretrain';
+  const counts = [1, 3, 5, 10, 20];
+  return `
+    <div class="row mt-12">
+      <div class="seg" role="group" aria-label="${bilingual('训练类型', 'Training type')}">
+        <button class="seg-item ${task === 'pretrain' ? 'active' : ''}" data-act="net-task" data-task="pretrain">${bilingual('预训练', 'Pre-train')}</button>
+        <button class="seg-item ${task === 'sft' ? 'active' : ''}" data-act="net-task" data-task="sft">${bilingual('微调', 'Fine-tune')}</button>
+      </div>
+      <select class="select" id="net-topic" style="width:160px" aria-label="${bilingual('训练主题', 'Topic')}">
+        ${netTopics.map((item) => `<option value="${esc(item.id)}" ${S.netTopic === item.id ? 'selected' : ''}>${esc(L(item, 'label'))}</option>`).join('')}
+      </select>
+      <input class="input" id="net-keyword" placeholder="${bilingual('自定义关键词（可选，例如 Rust 异步）', 'Custom keywords (optional)')}" style="flex:1;min-width:170px" value="${esc(S.netKeyword)}" />
+    </div>
+    <div class="row mt-12">
+      <label class="row text-sm" style="gap:6px">${bilingual('浏览数量', 'Repositories')}
+        <select class="select" id="net-count" style="width:118px" aria-label="${bilingual('浏览数量', 'Repositories')}">
+          ${counts.map((count) => `<option value="${count}" ${S.netCount === count ? 'selected' : ''}>${count} ${bilingual('个仓库', 'repos')}</option>`).join('')}
+        </select>
+      </label>
+      <label class="row text-sm" style="gap:6px">${bilingual('最多条数', 'Max rows')}
+        <input class="input" id="net-limit" type="number" min="50" max="20000" step="50" value="${esc(S.netLimit)}" style="width:104px" aria-label="${bilingual('最多条数', 'Max rows')}" />
+      </label>
+      <label class="row text-sm" style="gap:6px"><input type="checkbox" id="net-src-github" checked /> GitHub</label>
+      <label class="row text-sm" style="gap:6px"><input type="checkbox" id="net-src-gitcode" checked /> GitCode</label>
+      <label class="row text-sm" style="gap:6px"><input type="checkbox" id="net-src-gitee" checked /> Gitee</label>
+      <button class="btn" data-act="net-fetch">${ICONS.spark}<span>${bilingual('抓取并生成训练集', 'Fetch and build dataset')}</span></button>
+    </div>
+    <p class="text-xs muted mt-8 mb-0">${bilingual(
+      `浏览指定数量的公开仓库，每个仓库最多读取 3 个文本文件，达到数量后停止。所选「${task === 'sft' ? '微调' : '预训练'}」数据生成后会自动选中，可直接开始训练。`,
+      `Browse the chosen number of public repositories (up to 3 text files each). The generated ${task === 'sft' ? 'fine-tuning' : 'pre-training'} dataset is selected automatically and ready to train.`,
+    )}</p>
+    ${S.net ? `<div class="hint-box ${S.net.error ? 'error' : 'info'} mt-12">${ICONS.info}<span>${S.net.lines.map((line) => esc(line)).join('<br>')}</span></div>` : ''}`;
+}
+
 views.train = () => {
   const templates = S.boot.templates || [];
   const online = S.boot.online || {};
@@ -1470,43 +1507,30 @@ views.train = () => {
   (template.params || []).forEach((p) => (groups[p.group] || groups.basic).push(p));
   const train = S.boot.train || {};
   const running = train.status === 'running' || train.status === 'stopping';
+  const networkMode = S.trainMode === 'network';
 
   return `
     <div class="card">
       <div class="sec-head">
-        <div><h2>${bilingual('网络训练', 'Network training')}</h2><p>${bilingual('选择主题，自动去 GitHub / GitCode / Gitee 搜索公开代码与文档，生成可训练的预训练语料', 'Pick a topic — public code and docs are collected from GitHub / GitCode / Gitee into a training corpus')}</p></div>
-        <span class="badge accent">${bilingual('联网', 'Online')}</span>
+        <div><h2>${bilingual('训练方式', 'Training mode')}</h2><p>${bilingual('用本地数据集训练，或按数量浏览公开仓库自动生成训练数据', 'Train on local datasets, or browse a chosen number of public repositories')}</p></div>
+        <div class="seg" role="group" aria-label="${bilingual('训练方式', 'Training mode')}">
+          <button class="seg-item ${networkMode ? '' : 'active'}" data-act="train-mode" data-mode="file">${bilingual('文件训练', 'File')}</button>
+          <button class="seg-item ${networkMode ? 'active' : ''}" data-act="train-mode" data-mode="network">${bilingual('网络训练', 'Network')}</button>
+        </div>
       </div>
-      <div class="row">
-        <select class="select" id="net-topic" style="width:170px" aria-label="${bilingual('训练主题', 'Topic')}">
-          ${netTopics.map((item) => `<option value="${esc(item.id)}" ${S.netTopic === item.id ? 'selected' : ''}>${esc(L(item, 'label'))}</option>`).join('')}
-        </select>
-        <input class="input" id="net-keyword" placeholder="${bilingual('自定义关键词（可选，例如 Rust 异步）', 'Custom keywords (optional)')}" style="flex:1;min-width:180px" value="${esc(S.netKeyword)}" />
-        <input class="input" id="net-limit" type="number" min="200" max="20000" step="200" value="${esc(S.netLimit)}" style="width:120px" aria-label="${bilingual('目标条数', 'Record count')}" />
-        <button class="btn" data-act="net-fetch">${ICONS.spark}<span>${bilingual('抓取并生成训练集', 'Fetch and build dataset')}</span></button>
-      </div>
-      <div class="row mt-12">
-        <label class="row text-sm" style="gap:6px">${bilingual('训练时间', 'Training time')}
-          <select class="select" id="net-minutes" style="width:105px" aria-label="${bilingual('训练时间', 'Training time')}">
-            ${[1, 5, 10, 30, 60].map((minutes) => `<option value="${minutes}" ${S.netMinutes === minutes ? 'selected' : ''}>${minutes} ${bilingual('分钟', 'min')}</option>`).join('')}
-          </select>
-        </label>
-        <label class="row text-sm" style="gap:6px"><input type="checkbox" id="net-src-github" checked /> GitHub</label>
-        <label class="row text-sm" style="gap:6px"><input type="checkbox" id="net-src-gitcode" checked /> GitCode</label>
-        <label class="row text-sm" style="gap:6px"><input type="checkbox" id="net-src-gitee" checked /> Gitee</label>
-      </div>
-      <p class="text-xs muted mt-8 mb-0">${bilingual('到时间后不再开始新仓库，当前仓库会继续完成，最多延长 1 分钟。生成后自动切换到「预训练」并选中新数据集。', 'When time is up, no new repository starts; the current one finishes with at most 1 extra minute. The new dataset is then selected for Pre-train.')}</p>
-      ${S.net ? `<div class="hint-box ${S.net.error ? 'error' : 'info'} mt-12">${ICONS.info}<span>${S.net.lines.map((line) => esc(line)).join('<br>')}</span></div>` : ''}
+      ${networkMode
+        ? networkTrainingCard(netTopics)
+        : `<p class="text-xs muted mb-0">${bilingual('使用「数据」页导入或下载的数据集，在下方选择预训练 / 微调 / LoRA / DPO 并开始训练。', 'Use a dataset imported or downloaded on the Data page, then pick Pre-train / SFT / LoRA / DPO below to start.')}</p>`}
     </div>
 
-    <div class="task-grid mt-16">
+    ${networkMode ? '' : `<div class="task-grid mt-16">
       ${templates.map((item) => `
         <div class="task-card ${S.task === item.id ? 'active' : ''}" data-act="select-task" data-task="${item.id}">
           <div class="task-ico">${ICONS[item.id === 'pretrain' ? 'data' : item.id === 'sft' ? 'train' : item.id === 'lora' ? 'bolt' : 'spark']}</div>
           <strong>${esc(tx(item.label))}</strong>
           <small>${esc(tx(item.tagline))}</small>
         </div>`).join('')}
-    </div>
+    </div>`}
 
     <div class="train-layout mt-16">
       <div>
@@ -2315,10 +2339,7 @@ function openCodeRain() {
   overlay.setAttribute('aria-label', bilingual('黑客代码雨', 'Matrix code rain'));
   overlay.innerHTML = `
     <canvas aria-hidden="true"></canvas>
-    <div class="code-rain-top">
-      <div><strong>MATRIX // MINIMIND PRO</strong><span>ACCESS GRANTED · HIDDEN MODE</span></div>
-      <button class="btn btn-ghost btn-sm" data-act="close-code-rain">${ICONS.x}<span>${bilingual('返回', 'Back')}</span></button>
-    </div>`;
+    <button class="code-rain-back" data-act="close-code-rain">${bilingual('返回', 'Back')}</button>`;
   document.body.appendChild(overlay);
 
   const canvas = $('canvas', overlay);
@@ -2643,14 +2664,30 @@ const ACTIONS = {
       } catch (err) { toast(err.message, 'err'); }
     });
   },
+  'train-mode': (el) => {
+    S.trainMode = el.dataset.mode === 'network' ? 'network' : 'file';
+    if (S.trainMode === 'network' && S.task !== S.netTask) {
+      S.task = S.netTask;
+      S.params = {};
+      ensureParams();
+    }
+    renderView();
+  },
+  'net-task': (el) => {
+    S.netTask = el.dataset.task === 'sft' ? 'sft' : 'pretrain';
+    S.task = S.netTask;
+    S.params = {};
+    ensureParams();
+    renderView();
+  },
   'net-fetch': async (el) => {
     const topicEl = $('#net-topic');
     const keywordEl = $('#net-keyword');
     const limitEl = $('#net-limit');
-    const minutesEl = $('#net-minutes');
+    const countEl = $('#net-count');
     const keyword = keywordEl ? keywordEl.value.trim() : '';
-    const limit = Math.max(200, Math.min(20000, Number(limitEl && limitEl.value) || 2000));
-    const minutes = [1, 5, 10, 30, 60].includes(Number(minutesEl && minutesEl.value)) ? Number(minutesEl.value) : 5;
+    const limit = Math.max(50, Math.min(20000, Number(limitEl && limitEl.value) || 2000));
+    const count = [1, 3, 5, 10, 20].includes(Number(countEl && countEl.value)) ? Number(countEl.value) : 3;
     const sources = ['github', 'gitcode', 'gitee'].filter((id) => {
       const box = $(`#net-src-${id}`);
       return !box || box.checked;
@@ -2658,28 +2695,28 @@ const ACTIONS = {
     if (!sources.length) { toast(bilingual('至少选择一个来源', 'Pick at least one source'), 'err'); return; }
     S.netKeyword = keyword;
     S.netLimit = limit;
-    S.netMinutes = minutes;
+    S.netCount = count;
     S.netTopic = topicEl ? topicEl.value : 'code';
+    const task = S.netTask === 'sft' ? 'sft' : 'pretrain';
     el.disabled = true;
-    toast(bilingual('正在搜索并抓取公开文本，可能需要几十秒…', 'Searching and downloading public text…'), 'ok', 8000);
+    toast(bilingual(`正在浏览 ${count} 个公开仓库并抓取文本，可能需要几十秒…`, `Browsing ${count} repositories — this may take a moment…`), 'ok', 8000);
     try {
       const res = await apiPost('/api/network/fetch', {
-        topic: S.netTopic, keyword, limit, sources, duration_minutes: minutes,
+        topic: S.netTopic, keyword, limit, sources, count, task,
       });
       const lines = res.sources.map((item) => {
         const mark = item.status === 'ok' ? '✓' : item.status === 'empty' ? '·' : '✕';
         return `${mark} ${item.label}：${item.message}`;
       });
-      if (res.time_limit_reached) {
-        lines.push(bilingual(
-          res.grace_limit_reached ? '已到训练时间及 1 分钟收尾上限，已保存当前结果' : '已到设定训练时间，当前仓库已收尾，未再开始新仓库',
-          res.grace_limit_reached ? 'Training and the 1-minute grace period ended; partial results were saved' : 'Time is up; the current repository finished and no new repository started',
-        ));
-      }
+      lines.push(bilingual(
+        `已浏览 ${fmt.num(res.repos_browsed || 0)} / ${fmt.num(res.repo_count || count)} 个仓库`,
+        `Browsed ${fmt.num(res.repos_browsed || 0)} / ${fmt.num(res.repo_count || count)} repositories`,
+      ));
+      const taskLabel = res.task === 'sft' ? bilingual('微调', 'Fine-tune') : bilingual('预训练', 'Pre-train');
       lines.push(bilingual(`已生成 ${res.name}：${fmt.num(res.records)} 条`, `Built ${res.name}: ${fmt.num(res.records)} rows`));
-      lines.push(bilingual('已切换到「预训练」任务并选中该数据集', 'Switched to Pre-train with the new dataset selected'));
+      lines.push(bilingual(`已切换到「${taskLabel}」任务并选中该数据集`, `Switched to ${taskLabel} with the new dataset selected`));
       S.net = { lines, error: false };
-      S.task = 'pretrain';
+      S.task = res.task === 'sft' ? 'sft' : 'pretrain';
       S.params = {};
       ensureParams().data_path = res.name;
       await refreshBoot(['datasets']);

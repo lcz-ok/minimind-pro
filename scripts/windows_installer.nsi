@@ -2,7 +2,7 @@
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "9.0.0"
+  !define VERSION "10.0.0"
 !endif
 !ifndef OUTFILE
   !define OUTFILE "MiniMindPro-v${VERSION}-windows-x64-setup.exe"
