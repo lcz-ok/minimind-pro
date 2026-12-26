@@ -338,7 +338,8 @@ def _status(source: str, label: str, status: str, message: str, files: int = 0, 
     return {"id": source, "label": label, "status": status, "message": message, "files": files, "chars": chars}
 
 
-def _pick_files(listing, exts, limit: int):
+def _pick_files(listing, exts, limit: int = 0):
+    """limit<=0 表示不限制：仓库里匹配的文本文件全部读取。"""
     picked = []
     for item in (listing if isinstance(listing, list) else []):
         if item.get("type") != "file" or not _match_ext(item.get("name"), exts):
@@ -347,12 +348,12 @@ def _pick_files(listing, exts, limit: int):
         if size is not None and int(size) > 200000:
             continue
         picked.append(item)
-        if len(picked) >= limit:
+        if limit and len(picked) >= limit:
             break
     return picked
 
 
-def _github_texts(topic: dict, query: str, budget: _RepoBudget, per_repo: int = 3):
+def _github_texts(topic: dict, query: str, budget: _RepoBudget, per_repo: int = 0):
     per_page = max(3, min(30, budget.left))
     url = ("https://api.github.com/search/repositories?q=" + urllib.parse.quote(query)
            + f"&sort=stars&order=desc&per_page={per_page}")
@@ -388,7 +389,7 @@ def _github_texts(topic: dict, query: str, budget: _RepoBudget, per_repo: int = 
     return repos, files, last_error
 
 
-def _gitcode_texts(topic: dict, query: str, budget: _RepoBudget, per_repo: int = 3):
+def _gitcode_texts(topic: dict, query: str, budget: _RepoBudget, per_repo: int = 0):
     url = ("https://api.atomgit.com/api/v5/search?type=repo&q=" + urllib.parse.quote(query)
            + "&p=1&per_page=20")
     data = _read_json(url, 900000, timeout=budget.timeout(25))
@@ -426,7 +427,7 @@ def _gitcode_texts(topic: dict, query: str, budget: _RepoBudget, per_repo: int =
     return repos, files, last_error
 
 
-def _gitee_texts(topic: dict, query: str, budget: _RepoBudget, per_repo: int = 3):
+def _gitee_texts(topic: dict, query: str, budget: _RepoBudget, per_repo: int = 0):
     per_page = max(3, min(30, budget.left))
     data = _read_json(
         "https://gitee.com/api/v5/search/repositories?q=" + urllib.parse.quote(query)
@@ -479,16 +480,16 @@ def network_fetch(payload: dict) -> dict:
     topic = next((item for item in NET_TOPICS if item["id"] == topic_id), NET_TOPICS[0])
     task = "sft" if str(payload.get("task") or "").lower() in ("sft", "finetune", "fine-tune") else "pretrain"
     keyword = re.sub(r"\s+", " ", str(payload.get("keyword") or "")).strip()[:80]
-    limit = max(50, min(20000, int(payload.get("limit") or 2000)))
+    limit = max(50, min(MAX_COUNT, int(payload.get("limit") or MAX_COUNT)))
     budget = _RepoBudget(payload.get("count") or 3)
     sources = [str(item) for item in (payload.get("sources") or ["github", "gitcode", "gitee"])]
     query = keyword or topic["query_gh"] or "stars:>1000"
     other_query = keyword or topic["query_other"] or query
 
     handlers = {
-        "github": ("GitHub", lambda: _github_texts(topic, query, budget, 3)),
-        "gitcode": ("GitCode", lambda: _gitcode_texts(topic, other_query, budget, 3)),
-        "gitee": ("Gitee", lambda: _gitee_texts(topic, other_query, budget, 3)),
+        "github": ("GitHub", lambda: _github_texts(topic, query, budget)),
+        "gitcode": ("GitCode", lambda: _gitcode_texts(topic, other_query, budget)),
+        "gitee": ("Gitee", lambda: _gitee_texts(topic, other_query, budget)),
     }
     statuses = []
     lines = []

@@ -9,7 +9,7 @@
  *   - 接口：/api/* 与电脑端保持一致，界面代码无需分流
  * ============================================================ */
 const LocalEngine = (() => {
-  const VERSION = '10.0.0';
+  const VERSION = '11.0.0';
   const DB_NAME = 'minimind-pro-local';
   const DB_VERSION = 1;
   const SETTINGS_KEY = 'minimind-pro-local-settings';
@@ -813,11 +813,12 @@ const LocalEngine = (() => {
 
   function netPickFiles(listing, exts, limit) {
     if (!Array.isArray(listing)) return [];
-    return listing.filter((item) => {
+    const picked = listing.filter((item) => {
       if (!item || item.type !== 'file' || typeof item.name !== 'string') return false;
       if (!exts.some((ext) => item.name.toLowerCase().endsWith(ext))) return false;
       return item.size == null || Number(item.size) <= 200000;
-    }).slice(0, limit);
+    });
+    return limit > 0 ? picked.slice(0, limit) : picked;
   }
 
   function netChunks(text) {
@@ -863,7 +864,7 @@ const LocalEngine = (() => {
     };
   }
 
-  async function githubTexts(topic, query, budget, perRepo = 3) {
+  async function githubTexts(topic, query, budget, perRepo = 0) {
     const perPage = Math.max(3, Math.min(30, budget.left));
     const data = await fetchJson(`https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=stars&order=desc&per_page=${perPage}`,
       { maxBytes: 600000, headers: { Accept: 'application/vnd.github+json' }, timeout: budget.timeout() });
@@ -896,7 +897,7 @@ const LocalEngine = (() => {
     return { repos, files, error: lastError };
   }
 
-  async function gitcodeTexts(topic, query, budget, perRepo = 3) {
+  async function gitcodeTexts(topic, query, budget, perRepo = 0) {
     const data = await fetchJson(`https://api.atomgit.com/api/v5/search?type=repo&q=${encodeURIComponent(query)}&p=1&per_page=20`,
       { maxBytes: 900000, timeout: budget.timeout() });
     const repos = (data.content || [])
@@ -932,7 +933,7 @@ const LocalEngine = (() => {
     return { repos, files, error: lastError };
   }
 
-  async function giteeTexts(topic, query, budget, perRepo = 3) {
+  async function giteeTexts(topic, query, budget, perRepo = 0) {
     const perPage = Math.max(3, Math.min(30, budget.left));
     const data = await fetchJson(`https://gitee.com/api/v5/search/repositories?q=${encodeURIComponent(query)}&sort=stars_count&order=desc&per_page=${perPage}`,
       { maxBytes: 600000, timeout: budget.timeout() });
@@ -974,15 +975,15 @@ const LocalEngine = (() => {
     const topic = NET_TOPICS.find((item) => item.id === body.topic) || NET_TOPICS[0];
     const task = String(body.task || '').toLowerCase() === 'sft' ? 'sft' : 'pretrain';
     const keyword = String(body.keyword || '').replace(/\s+/g, ' ').trim().slice(0, 80);
-    const limit = Math.max(50, Math.min(20000, Number(body.limit) || 2000));
+    const limit = Math.max(50, Math.min(200000, Number(body.limit) || 200000));
     const budget = makeRepoBudget(body.count || 3);
     const sources = Array.isArray(body.sources) && body.sources.length ? body.sources : ['github', 'gitcode', 'gitee'];
     const query = keyword || topic.query_gh || 'stars:>1000';
     const otherQuery = keyword || topic.query_other || query;
     const handlers = {
-      github: { label: 'GitHub', run: () => githubTexts(topic, query, budget, 3) },
-      gitcode: { label: 'GitCode', run: () => gitcodeTexts(topic, otherQuery, budget, 3) },
-      gitee: { label: 'Gitee', run: () => giteeTexts(topic, otherQuery, budget, 3) },
+      github: { label: 'GitHub', run: () => githubTexts(topic, query, budget) },
+      gitcode: { label: 'GitCode', run: () => gitcodeTexts(topic, otherQuery, budget) },
+      gitee: { label: 'Gitee', run: () => giteeTexts(topic, otherQuery, budget) },
     };
     const statuses = [];
     const records = [];

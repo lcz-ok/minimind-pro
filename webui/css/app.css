@@ -723,6 +723,33 @@ html[data-theme="light"] .chat-composer textarea { background: #fff; }
 .opt-preview.simple i { flex: 1; border-radius: 7px; background: #d7dee8; }
 .opt-preview.simple i:nth-child(2) { background: #cbd4e0; }
 .onboard-go { margin-top: 18px; }
+.privacy-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.privacy-list li {
+  display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: start;
+  padding: 9px 12px; border: 1px solid var(--line); background: var(--panel-hi); border-radius: 11px;
+  color: var(--muted); font-size: 12px; line-height: 1.6;
+}
+.privacy-list strong { color: var(--text-soft); font-size: 12px; font-weight: 600; }
+.consent-row {
+  display: flex; gap: 9px; align-items: flex-start; margin-top: 12px;
+  color: var(--text-soft); font-size: 12.5px; line-height: 1.7; cursor: pointer;
+}
+.consent-row input { width: 15px; height: 15px; margin: 3px 0 0; flex: none; accent-color: var(--accent); }
+.link-btn {
+  border: 0; padding: 0; background: none; color: var(--accent); font: inherit; cursor: pointer;
+  text-decoration: underline; text-underline-offset: 2px;
+}
+.link-btn:hover { color: var(--text); }
+.onboard-actions { display: grid; gap: 8px; }
+.onboard-actions .btn-block { margin-top: 0; }
+.onboard-declined .onboard-head { margin-bottom: 10px; }
+.legal-body {
+  max-height: 64vh; overflow-y: auto; padding-right: 4px;
+  color: var(--text-soft); font-size: 13px; line-height: 1.75;
+}
+.legal-body h4 { margin: 16px 0 6px; color: var(--text); font-size: 13.5px; }
+.legal-body p { margin: 0 0 8px; }
+.legal-updated { color: var(--faint); font-size: 11.5px; }
 
 /* ---------------------------------------------------------------- 设置：分段选择 & 数据格式 */
 .seg { display: inline-flex; gap: 3px; padding: 3px; background: var(--panel-hi); border: 1px solid var(--line); border-radius: 12px; }

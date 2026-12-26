@@ -1,5 +1,5 @@
 /* MiniMind Pro — 离线壳缓存：只缓存界面资源，接口一律走网络 */
-const CACHE = 'minimind-pro-v10.0.0';
+const CACHE = 'minimind-pro-v11.0.0';
 const ASSETS = [
   '/',
   '/index.html',

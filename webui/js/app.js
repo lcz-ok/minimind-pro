@@ -86,6 +86,8 @@ const fmt = {
 const LANG_KEY = 'minimind-pro-lang';
 const STYLE_KEY = 'minimind-pro-style';
 const ONBOARD_KEY = 'minimind-pro-onboarded';
+const LEGAL_KEY = 'minimind-pro-consent';
+const LEGAL_VERSION = 1;
 const KEEPALIVE_KEY = 'minimind-pro-keepalive-seen';
 const lang = { current: 'zh' };
 
@@ -994,7 +996,6 @@ const S = {
   net: null,
   netTopic: 'code',
   netKeyword: '',
-  netLimit: 2000,
   netCount: 3,
   netTask: 'pretrain',
   trainMode: 'file',
@@ -1481,17 +1482,14 @@ function networkTrainingCard(netTopics) {
           ${counts.map((count) => `<option value="${count}" ${S.netCount === count ? 'selected' : ''}>${count} ${bilingual('个仓库', 'repos')}</option>`).join('')}
         </select>
       </label>
-      <label class="row text-sm" style="gap:6px">${bilingual('最多条数', 'Max rows')}
-        <input class="input" id="net-limit" type="number" min="50" max="20000" step="50" value="${esc(S.netLimit)}" style="width:104px" aria-label="${bilingual('最多条数', 'Max rows')}" />
-      </label>
       <label class="row text-sm" style="gap:6px"><input type="checkbox" id="net-src-github" checked /> GitHub</label>
       <label class="row text-sm" style="gap:6px"><input type="checkbox" id="net-src-gitcode" checked /> GitCode</label>
       <label class="row text-sm" style="gap:6px"><input type="checkbox" id="net-src-gitee" checked /> Gitee</label>
       <button class="btn" data-act="net-fetch">${ICONS.spark}<span>${bilingual('抓取并生成训练集', 'Fetch and build dataset')}</span></button>
     </div>
     <p class="text-xs muted mt-8 mb-0">${bilingual(
-      `浏览指定数量的公开仓库，每个仓库最多读取 3 个文本文件，达到数量后停止。所选「${task === 'sft' ? '微调' : '预训练'}」数据生成后会自动选中，可直接开始训练。`,
-      `Browse the chosen number of public repositories (up to 3 text files each). The generated ${task === 'sft' ? 'fine-tuning' : 'pre-training'} dataset is selected automatically and ready to train.`,
+      `每个仓库会读取全部匹配的文本文件，浏览完为止（超过 200KB 的单个文件会跳过）。所选「${task === 'sft' ? '微调' : '预训练'}」数据生成后会自动选中，可直接开始训练。`,
+      `Every matching text file in each repository is read until finished (files larger than 200 KB are skipped). The generated ${task === 'sft' ? 'fine-tuning' : 'pre-training'} dataset is selected automatically and ready to train.`,
     )}</p>
     ${S.net ? `<div class="hint-box ${S.net.error ? 'error' : 'info'} mt-12">${ICONS.info}<span>${S.net.lines.map((line) => esc(line)).join('<br>')}</span></div>` : ''}`;
 }
@@ -2221,6 +2219,10 @@ function settingsAboutCard(boot) {
         <div class="row"><span>界面主题</span><span class="text-xs">${document.documentElement.dataset.theme === 'dark' ? '深色' : '浅色'}</span></div>
         <div class="row"><span>界面语言</span><span class="text-xs">${lang.current === 'en' ? 'English' : '中文'}</span></div>
         <div class="row"><span>开源地址</span><button class="repo-address text-xs" data-act="repo-secret" aria-label="github.com/lcz-ok/minimind-pro">github.com/lcz-ok/minimind-pro</button></div>
+        <div class="row"><span>协议与隐私</span><span class="row" style="gap:10px">
+          <button class="link-btn text-xs" data-act="open-terms">${bilingual('用户协议', 'Terms')}</button>
+          <button class="link-btn text-xs" data-act="open-privacy">${bilingual('隐私政策', 'Privacy')}</button>
+        </span></div>
       </div>
       <div class="update-panel mt-12">
         <span id="update-status">${esc(updateStatusText())}</span>
@@ -2683,10 +2685,8 @@ const ACTIONS = {
   'net-fetch': async (el) => {
     const topicEl = $('#net-topic');
     const keywordEl = $('#net-keyword');
-    const limitEl = $('#net-limit');
     const countEl = $('#net-count');
     const keyword = keywordEl ? keywordEl.value.trim() : '';
-    const limit = Math.max(50, Math.min(20000, Number(limitEl && limitEl.value) || 2000));
     const count = [1, 3, 5, 10, 20].includes(Number(countEl && countEl.value)) ? Number(countEl.value) : 3;
     const sources = ['github', 'gitcode', 'gitee'].filter((id) => {
       const box = $(`#net-src-${id}`);
@@ -2694,7 +2694,6 @@ const ACTIONS = {
     });
     if (!sources.length) { toast(bilingual('至少选择一个来源', 'Pick at least one source'), 'err'); return; }
     S.netKeyword = keyword;
-    S.netLimit = limit;
     S.netCount = count;
     S.netTopic = topicEl ? topicEl.value : 'code';
     const task = S.netTask === 'sft' ? 'sft' : 'pretrain';
@@ -2702,7 +2701,7 @@ const ACTIONS = {
     toast(bilingual(`正在浏览 ${count} 个公开仓库并抓取文本，可能需要几十秒…`, `Browsing ${count} repositories — this may take a moment…`), 'ok', 8000);
     try {
       const res = await apiPost('/api/network/fetch', {
-        topic: S.netTopic, keyword, limit, sources, count, task,
+        topic: S.netTopic, keyword, sources, count, task,
       });
       const lines = res.sources.map((item) => {
         const mark = item.status === 'ok' ? '✓' : item.status === 'empty' ? '·' : '✕';
@@ -2889,7 +2888,31 @@ const ACTIONS = {
     localStorage.removeItem(ONBOARD_KEY);
     showOnboarding();
   },
+  'open-terms': () => showLegal('terms'),
+  'open-privacy': () => showLegal('privacy'),
+  'decline-onboard': () => {
+    onboardDeclined = true;
+    renderOnboarding();
+  },
+  'retry-consent': () => {
+    onboardDeclined = false;
+    renderOnboarding();
+  },
+  'exit-app': () => {
+    const plugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+    if (plugin && plugin.exitApp) {
+      plugin.exitApp();
+      return;
+    }
+    toast(bilingual('请关闭当前页面或应用', 'Please close this page or app'));
+  },
   'finish-onboard': async () => {
+    const box = $('#consent-box');
+    if (!box || !box.checked) {
+      toast(bilingual('请先阅读并同意用户协议与隐私政策', 'Please accept the Terms and Privacy Policy first'), 'err');
+      return;
+    }
+    localStorage.setItem(LEGAL_KEY, JSON.stringify({ version: LEGAL_VERSION, at: Date.now() }));
     localStorage.setItem(ONBOARD_KEY, '1');
     localStorage.setItem(STYLE_KEY, currentStyle());
     localStorage.setItem(LANG_KEY, lang.current);
@@ -2948,6 +2971,13 @@ document.addEventListener('click', (event) => {
     } catch (err) {
       toast(err.message || String(err), 'err');
     }
+  }
+});
+
+document.addEventListener('change', (event) => {
+  if (event.target && event.target.id === 'consent-box') {
+    const go = $('#onboard-go');
+    if (go) go.disabled = !event.target.checked;
   }
 });
 
@@ -3237,7 +3267,108 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) refreshKeepAliveStatus();
 });
 
+/* ============================================================ 协议与隐私 */
+const LEGAL_ZH = {
+  terms: {
+    title: '用户协议',
+    html: `
+      <p class="legal-updated">更新日期：2026 年 12 月</p>
+      <h4>1. 服务说明</h4>
+      <p>MiniMind Pro 是一款在本地运行的模型训练工具，提供数据准备、训练参数配置、训练监控和模型对话等功能。应用不提供账号系统，也不会上传你的训练数据。</p>
+      <h4>2. 使用规范</h4>
+      <p>请确保用于训练的数据来源合法，不得使用侵犯他人知识产权、隐私或其他合法权益的数据。因数据内容或训练结果产生的责任由使用者自行承担。</p>
+      <h4>3. 网络与第三方服务</h4>
+      <p>网络训练、在线数据集和更新检测会访问 GitHub、GitCode、Gitee、魔塔社区等第三方服务，请同时遵守对应平台的使用条款。</p>
+      <h4>4. 风险提示</h4>
+      <p>训练会占用 CPU、内存和存储空间，并可能带来较高功耗与设备发热。请自行备份重要数据，并在设备条件允许时开始训练。</p>
+      <h4>5. 开源许可</h4>
+      <p>应用基于开源项目构建，相关组件遵循各自的开源许可。版本与构建信息可在「设置 → 关于」中查看。</p>
+      <h4>6. 协议变更</h4>
+      <p>功能调整时本协议可能更新，更新后会在应用内提示你重新阅读并同意。</p>`,
+  },
+  privacy: {
+    title: '隐私政策',
+    html: `
+      <p class="legal-updated">更新日期：2026 年 12 月</p>
+      <h4>1. 我们不收集的信息</h4>
+      <p>应用不要求注册账号，不收集通讯录、短信、精确位置、相册或设备唯一标识，也不会把你的训练数据上传到我们的服务器。</p>
+      <h4>2. 保存在本机的信息</h4>
+      <p>训练数据、模型权重、训练日志和界面偏好（主题、语言、风格）保存在本机应用目录或浏览器存储中，可随时在应用内删除。</p>
+      <h4>3. 网络请求</h4>
+      <p>只有在你主动使用在线数据集、网络训练或检测更新时才会联网，请求会发送到 GitHub、GitCode、Gitee、魔塔社区等第三方平台；请求内容仅包含你选择的主题、关键词等必要信息。</p>
+      <h4>4. 权限说明</h4>
+      <p>存储权限用于保存数据集与训练产物；网络权限用于下载数据与检测更新；局域网共享仅在你主动开启「手机连接」时生效，可随时关闭。</p>
+      <h4>5. 第三方服务</h4>
+      <p>第三方平台会按照其自身隐私政策处理请求信息，建议你在使用前阅读对应平台的条款。</p>
+      <h4>6. 信息删除</h4>
+      <p>你可以在「数据」和「模型」页面删除数据集与权重，或直接删除应用目录；卸载应用会清除应用内部数据。</p>
+      <h4>7. 未成年人</h4>
+      <p>未成年人应在监护人指导下使用本应用，并由监护人同意本政策。</p>
+      <h4>8. 政策更新</h4>
+      <p>隐私政策更新后会在应用内提示重新阅读并同意，继续使用即表示接受更新后的内容。</p>`,
+  },
+};
+
+const LEGAL_EN = {
+  terms: {
+    title: 'Terms of Service',
+    html: `
+      <p class="legal-updated">Last updated: December 2026</p>
+      <h4>1. Service</h4>
+      <p>MiniMind Pro is a locally running model training tool that provides data preparation, training configuration, monitoring and chat. There is no account system and your training data is not uploaded to us.</p>
+      <h4>2. Acceptable use</h4>
+      <p>Only use data you have the right to use. You are responsible for the data you train on and for the resulting model output.</p>
+      <h4>3. Network and third parties</h4>
+      <p>Network training, online datasets and update checks access third-party services such as GitHub, GitCode, Gitee and ModelScope. Their terms also apply.</p>
+      <h4>4. Risks</h4>
+      <p>Training consumes CPU, memory and storage and may cause high power usage and heat. Back up important data and train only when your device can handle it.</p>
+      <h4>5. Open source</h4>
+      <p>The app is built on open-source components under their respective licenses. Version details are available in Settings → About.</p>
+      <h4>6. Changes</h4>
+      <p>These terms may be updated with feature changes, and the app will ask you to review and accept the new version.</p>`,
+  },
+  privacy: {
+    title: 'Privacy Policy',
+    html: `
+      <p class="legal-updated">Last updated: December 2026</p>
+      <h4>1. What we do not collect</h4>
+      <p>No account is required. We do not collect contacts, messages, precise location, photos or device identifiers, and we do not upload your training data to our servers.</p>
+      <h4>2. Data stored on your device</h4>
+      <p>Datasets, model weights, logs and UI preferences are stored in the app directory or browser storage and can be deleted in the app at any time.</p>
+      <h4>3. Network requests</h4>
+      <p>The app goes online only when you use online datasets, network training or update checks. Requests go to GitHub, GitCode, Gitee and ModelScope and contain only the topic and keywords you choose.</p>
+      <h4>4. Permissions</h4>
+      <p>Storage is used to save datasets and training artifacts; network access is used for downloads and update checks; LAN sharing is active only when you enable Phone connection and can be turned off anytime.</p>
+      <h4>5. Third-party services</h4>
+      <p>Third-party platforms process requests under their own privacy policies. Please review them before use.</p>
+      <h4>6. Deletion</h4>
+      <p>You can delete datasets and weights on the Data and Models pages, or remove the app directory. Uninstalling the app clears internal data.</p>
+      <h4>7. Minors</h4>
+      <p>Minors should use the app under guardian supervision, and a guardian must accept this policy.</p>
+      <h4>8. Updates</h4>
+      <p>When this policy changes, the app will ask you to review and accept it again.</p>`,
+  },
+};
+
+function hasConsent() {
+  try {
+    const raw = localStorage.getItem(LEGAL_KEY);
+    if (!raw) return false;
+    return Number((JSON.parse(raw) || {}).version || 0) >= LEGAL_VERSION;
+  } catch {
+    return false;
+  }
+}
+
+function showLegal(kind) {
+  const docs = lang.current === 'en' ? LEGAL_EN : LEGAL_ZH;
+  const doc = docs[kind] || docs.privacy;
+  modal({ title: doc.title, body: `<div class="legal-body">${doc.html}</div>`, width: '720px' });
+}
+
 /* ============================================================ 新手引导 */
+let onboardDeclined = false;
+
 function showOnboarding() {
   if ($('#onboard')) return;
   const host = document.createElement('div');
@@ -3255,7 +3386,27 @@ function hideOnboarding() {
 function renderOnboarding() {
   const host = $('#onboard');
   if (!host) return;
+  if (onboardDeclined) {
+    host.innerHTML = `
+      <div class="onboard-card onboard-declined">
+        <div class="onboard-head">
+          <div class="brand-mark"><span></span></div>
+          <div>
+            <div class="onboard-title">需要同意后才能使用</div>
+            <p class="onboard-sub">MiniMind Pro 需要访问网络与本地存储才能完成训练。</p>
+          </div>
+        </div>
+        <p class="text-sm muted">你可以重新查看并同意《用户协议》与《隐私政策》，或退出应用。</p>
+        <div class="onboard-actions mt-16">
+          <button class="btn btn-block" data-act="retry-consent">重新查看</button>
+          <button class="btn btn-ghost btn-block" data-act="exit-app">退出应用</button>
+        </div>
+      </div>`;
+    localize(host);
+    return;
+  }
   const style = currentStyle();
+  const agreed = hasConsent();
   host.innerHTML = `
     <div class="onboard-card">
       <div class="onboard-head">
@@ -3293,7 +3444,25 @@ function renderOnboarding() {
       </div>
 
       <div class="hint-box info mt-12">${ICONS.info}<span>界面语言只影响按钮、菜单等界面文字，不会改变模型回答的语言；模型回答的语言由训练数据的语言决定。</span></div>
-      <button class="btn btn-block onboard-go" data-act="finish-onboard">开始使用</button>
+
+      <div class="onboard-section mt-16">
+        <h3>隐私与权限</h3>
+        <ul class="privacy-list">
+          <li><strong>本机存储</strong><span>数据集、权重和日志保存在本机应用目录，不会上传到我们的服务器。</span></li>
+          <li><strong>联网请求</strong><span>仅在你使用在线数据集、网络训练或检测更新时访问 GitHub / GitCode / Gitee / 魔塔社区。</span></li>
+          <li><strong>局域网</strong><span>仅在你主动开启「手机连接」时共享，随时可以关闭。</span></li>
+          <li><strong>存储权限</strong><span>Android 端用于保存数据集与训练产物。</span></li>
+        </ul>
+        <label class="consent-row">
+          <input type="checkbox" id="consent-box" ${agreed ? 'checked' : ''} />
+          <span>我已阅读并同意<button type="button" class="link-btn" data-act="open-terms">《用户协议》</button>与<button type="button" class="link-btn" data-act="open-privacy">《隐私政策》</button></span>
+        </label>
+      </div>
+
+      <div class="onboard-actions">
+        <button class="btn btn-block onboard-go" id="onboard-go" data-act="finish-onboard" ${agreed ? '' : 'disabled'}>同意并开始使用</button>
+        <button class="btn btn-ghost btn-block" data-act="decline-onboard">暂不同意</button>
+      </div>
     </div>`;
   localize(host);
 }
@@ -3339,7 +3508,7 @@ async function boot() {
     navigate(NAV.some((item) => item.id === initial) ? initial : 'dashboard');
     refreshEnv();
     checkForUpdates(false);
-    if (!localStorage.getItem(ONBOARD_KEY)) showOnboarding();
+    if (!localStorage.getItem(ONBOARD_KEY) || !hasConsent()) showOnboarding();
     else maybeShowKeepAliveGuide();
   } catch (err) {
     showConnectScreen(err.message);

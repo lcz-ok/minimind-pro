@@ -1,6 +1,6 @@
 {
   "name": "minimind-pro-mobile",
-  "version": "10.0.0",
+  "version": "11.0.0",
   "private": true,
   "description": "MiniMind Pro 手机客户端（Android / PWA）",
   "scripts": {
