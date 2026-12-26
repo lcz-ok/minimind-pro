@@ -229,11 +229,22 @@ jobs:
 
       - name: 打包 macOS 安装镜像
         run: |
+          set -e
+          image="MiniMindPro-${{ github.ref_name }}-macos-${{ matrix.arch }}.dmg"
           mkdir -p build/dmg
           ditto dist/MiniMindPro.app build/dmg/MiniMindPro.app
-          ln -s /Applications build/dmg/Applications
-          hdiutil create -volname "MiniMind Pro" -srcfolder build/dmg -ov -format UDZO \
-            "MiniMindPro-${{ github.ref_name }}-macos-${{ matrix.arch }}.dmg"
+          ln -sfn /Applications build/dmg/Applications
+          rm -f "$image" build/tmp.dmg
+          for attempt in 1 2 3; do
+            if hdiutil create -volname "MiniMind Pro $attempt" -srcfolder build/dmg -ov -format UDRW build/tmp.dmg; then
+              break
+            fi
+            rm -f build/tmp.dmg
+            sleep 5
+          done
+          test -f build/tmp.dmg
+          hdiutil convert build/tmp.dmg -format UDZO -o "${image%.dmg}"
+          test -f "$image"
 
       - uses: actions/upload-artifact@v4
         with:
