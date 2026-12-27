@@ -50,6 +50,11 @@ COMMON_TAIL = [
     _p("use_compile", "--use_compile", "torch.compile 加速", "bool", False, "advanced", cli="int"),
 ]
 
+SAVE_WEIGHT_PARAM = _p(
+    "save_weight", "--save_weight", "权重名", "text", "pretrain", "advanced",
+    help_text="默认与同类训练共用同一个权重文件；改成其他名称可单独保存一份",
+)
+
 COMMON_HEAD = [
     _p("data_path", "--data_path", "训练数据", "dataset", "",
        help_text="从“数据”页导入的数据集，或直接填写文件路径"),
@@ -78,6 +83,7 @@ TEMPLATES = {
         "save_weight": "pretrain",
         "params": [
             *COMMON_HEAD,
+            SAVE_WEIGHT_PARAM,
             *COMMON_TAIL,
         ],
     },
@@ -88,8 +94,9 @@ TEMPLATES = {
         "tagline": "用问答数据教会模型按指令回答",
         "save_weight": "full_sft",
         "overrides": {"batch_size": 16, "learning_rate": 1e-5, "accumulation_steps": 1,
-                      "max_seq_len": 768, "from_weight": "pretrain", "log_interval": 100},
-        "params": [*COMMON_HEAD, *COMMON_TAIL],
+                      "max_seq_len": 768, "from_weight": "pretrain", "log_interval": 100,
+                      "save_weight": "full_sft"},
+        "params": [*COMMON_HEAD, SAVE_WEIGHT_PARAM, *COMMON_TAIL],
     },
     "lora": {
         "id": "lora",
@@ -115,9 +122,11 @@ TEMPLATES = {
         "tagline": "用“好回答/坏回答”偏好数据让模型更符合人类喜好",
         "save_weight": "dpo",
         "overrides": {"epochs": 1, "batch_size": 4, "learning_rate": 4e-8, "accumulation_steps": 1,
-                      "max_seq_len": 1024, "save_interval": 100, "from_weight": "full_sft"},
+                      "max_seq_len": 1024, "save_interval": 100, "from_weight": "full_sft",
+                      "save_weight": "dpo"},
         "params": [
             *COMMON_HEAD,
+            SAVE_WEIGHT_PARAM,
             _p("beta", "--beta", "DPO beta", "float", 0.15, "advanced", min=0.01, max=1, step=0.01),
             *COMMON_TAIL,
         ],

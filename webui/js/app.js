@@ -265,6 +265,8 @@ const EN = {
   '中文 1 token ≈ 1.5~1.7 字符': 'Roughly 1 token ≈ 1.5–1.7 Chinese characters',
   '保存间隔（步）': 'Save interval (steps)',
   '训练中途也会按此间隔自动保存，随时可以停下来带走模型': 'Weights are saved at this interval too, so you can stop anytime',
+  '权重名': 'Weight name',
+  '默认与同类训练共用同一个权重文件；改成其他名称可单独保存一份': 'Shares one weight file with the same task by default; use another name for a separate copy',
   '基于权重': 'Base weights',
   'none 表示从头训练；也可填写已有权重前缀，如 pretrain / full_sft': 'none means from scratch; or a weight prefix such as pretrain / full_sft',
   '隐藏层维度': 'Hidden size',
@@ -2378,7 +2380,7 @@ function openCodeRain() {
   const draw = (now) => {
     if (codeRain !== state) return;
     state.frame = requestAnimationFrame(draw);
-    if (now - state.lastFrame < 42) return;
+    if (now - state.lastFrame < 34) return;
     state.lastFrame = now;
     ctx.fillStyle = 'rgba(0, 5, 3, 0.13)';
     ctx.fillRect(0, 0, state.width, state.height);

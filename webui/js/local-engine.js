@@ -9,7 +9,7 @@
  *   - 接口：/api/* 与电脑端保持一致，界面代码无需分流
  * ============================================================ */
 const LocalEngine = (() => {
-  const VERSION = '11.0.0';
+  const VERSION = '12.0.0';
   const DB_NAME = 'minimind-pro-local';
   const DB_VERSION = 1;
   const SETTINGS_KEY = 'minimind-pro-local-settings';
