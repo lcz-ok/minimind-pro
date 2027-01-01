@@ -147,6 +147,9 @@ def catalog() -> dict:
         "github": GITHUB_DATASETS,
         "modelscope": MODELSCOPE_DATASETS,
         "network_topics": NET_TOPICS,
+        "network_sources": [
+            {"id": sid, "label": label} for sid, (label, _h) in NETWORK_SOURCES.items()
+        ],
     }
 
 
@@ -475,6 +478,109 @@ def _sft_record(path: str, chunk: str) -> dict:
     }
 
 
+# ---------------------------------------------------------------- 博客 / 大站语料抓取
+# 除代码托管平台外，从维基百科、掘金、博客园等公开站点按关键词抓取文章正文。
+
+def _wiki_texts(topic: dict, query: str, budget: _RepoBudget, per_repo: int = 0):
+    """维基百科：按关键词搜条目，取摘要正文。"""
+    search_url = ("https://zh.wikipedia.org/w/api.php?action=query&list=search&format=json"
+                  f"&srlimit=10&srsearch=" + urllib.parse.quote(query))
+    data = _read_json(search_url, 400000, {"Accept": "application/json"}, timeout=budget.timeout(20))
+    titles = [item.get("title") for item in (data.get("query") or {}).get("search") or [] if item.get("title")]
+    files = []
+    last_error = ""
+    for title in titles[:max(1, budget.left)]:
+        if not budget.take():
+            break
+        try:
+            extract_url = ("https://zh.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1"
+                           "&format=json&exintro=1&titles=" + urllib.parse.quote(title))
+            page_data = _read_json(extract_url, 600000, timeout=budget.timeout(20))
+            pages = (page_data.get("query") or {}).get("pages") or {}
+            for page in pages.values():
+                text = str(page.get("extract") or "")
+                if len(text.strip()) >= 200:
+                    files.append({"path": f"维基百科/{title}", "text": text})
+        except Exception as exc:
+            last_error = str(exc)
+        budget.done()
+    return titles, files, last_error
+
+
+def _juejin_texts(topic: dict, query: str, budget: _RepoBudget, per_repo: int = 0):
+    """掘金：按关键词搜文章，取正文。"""
+    search_url = ("https://api.juejin.cn/search_api/v1/search?aid=2608&spider=0"
+                  "&query=" + urllib.parse.quote(query) + "&limit=10&offset=0&search_type=0")
+    data = _read_json(search_url, 600000, timeout=budget.timeout(25))
+    items = []
+    for entry in (data.get("data") or [])[:max(1, budget.left)]:
+        payload = entry.get("result_model") or {}
+        article_id = payload.get("article_id") or payload.get("id")
+        if article_id:
+            items.append({"id": str(article_id), "title": payload.get("title") or ""})
+    files = []
+    last_error = ""
+    for item in items:
+        if not budget.take():
+            break
+        try:
+            detail_url = f"https://api.juejin.cn/content_api/v1/article/detail?aid=2608&spider=0&article_id={item['id']}"
+            detail = _read_json(detail_url, 900000, timeout=budget.timeout(20))
+            info = (detail.get("data") or {}).get("article_info") or {}
+            markup = str(info.get("mark_content") or info.get("content") or "")
+            text = re.sub(r"<[^>]+>", " ", markup)
+            text = re.sub(r"\s+", " ", text).strip()
+            if len(text) >= 300:
+                files.append({"path": f"掘金/{item['title'] or item['id']}", "text": text})
+        except Exception as exc:
+            last_error = str(exc)
+        budget.done()
+    return items, files, last_error
+
+
+def _cnblogs_texts(topic: dict, query: str, budget: _RepoBudget, per_repo: int = 0):
+    """博客园：按关键词搜随笔，抓正文。"""
+    search_url = ("https://zzk.cnblogs.com/s/blogpost?w=" + urllib.parse.quote(query))
+    files = []
+    last_error = ""
+    try:
+        raw = _read_limited(search_url, 600000, {"Accept": "text/html"}, timeout=budget.timeout(25))
+        html = raw.decode("utf-8", errors="replace")
+        links = re.findall(r'href="(https?://www\.cnblogs\.com/[^"]+?/p/\d+\.html)"', html)
+        if not links:
+            links = re.findall(r'href="(/[^"]+?/p/\d+\.html)"', html)
+            links = ["https://www.cnblogs.com" + link for link in links]
+    except Exception as exc:
+        return [], [], str(exc)
+    for link in links[:max(1, budget.left)]:
+        if not budget.take():
+            break
+        try:
+            raw = _read_limited(link, 700000, timeout=budget.timeout(20))
+            page = raw.decode("utf-8", errors="replace")
+            m = re.search(r'<div id="cnblogs_post_body"[^>]*>(.*?)</div>', page, re.S)
+            body = m.group(1) if m else page
+            text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", body, flags=re.S)
+            text = re.sub(r"<[^>]+>", "\n", text)
+            text = re.sub(r"\n{2,}", "\n\n", text).strip()
+            if len(text) >= 300:
+                files.append({"path": f"博客园/{link.rsplit('/', 1)[-1]}", "text": text})
+        except Exception as exc:
+            last_error = str(exc)
+        budget.done()
+    return links, files, last_error
+
+
+NETWORK_SOURCES = {
+    "github": ("GitHub", lambda t, q, b: _github_texts(t, q, b)),
+    "gitcode": ("GitCode", lambda t, q, b: _gitcode_texts(t, q, b)),
+    "gitee": ("Gitee", lambda t, q, b: _gitee_texts(t, q, b)),
+    "wikipedia": ("维基百科", lambda t, q, b: _wiki_texts(t, q, b)),
+    "juejin": ("掘金", lambda t, q, b: _juejin_texts(t, q, b)),
+    "cnblogs": ("博客园", lambda t, q, b: _cnblogs_texts(t, q, b)),
+}
+
+
 def network_fetch(payload: dict) -> dict:
     topic_id = str(payload.get("topic") or "code")
     topic = next((item for item in NET_TOPICS if item["id"] == topic_id), NET_TOPICS[0])
@@ -482,15 +588,13 @@ def network_fetch(payload: dict) -> dict:
     keyword = re.sub(r"\s+", " ", str(payload.get("keyword") or "")).strip()[:80]
     limit = max(50, min(MAX_COUNT, int(payload.get("limit") or MAX_COUNT)))
     budget = _RepoBudget(payload.get("count") or 3)
-    sources = [str(item) for item in (payload.get("sources") or ["github", "gitcode", "gitee"])]
+    requested = payload.get("sources") or list(NETWORK_SOURCES.keys())
+    sources = [str(item) for item in requested if str(item) in NETWORK_SOURCES]
+    if not sources:
+        sources = list(NETWORK_SOURCES.keys())
     query = keyword or topic["query_gh"] or "stars:>1000"
     other_query = keyword or topic["query_other"] or query
 
-    handlers = {
-        "github": ("GitHub", lambda: _github_texts(topic, query, budget)),
-        "gitcode": ("GitCode", lambda: _gitcode_texts(topic, other_query, budget)),
-        "gitee": ("Gitee", lambda: _gitee_texts(topic, other_query, budget)),
-    }
     statuses = []
     lines = []
     seen = set()
@@ -498,12 +602,11 @@ def network_fetch(payload: dict) -> dict:
     for name in sources:
         if not budget.take():
             break
-        if name not in handlers:
-            continue
-        label, handler = handlers[name]
+        label, handler = NETWORK_SOURCES[name]
+        use_query = other_query if name in ("gitcode", "gitee", "wikipedia", "juejin", "cnblogs") else query
         before = budget.browsed
         try:
-            repos, files, last_error = handler()
+            repos, files, last_error = handler(topic, use_query, budget)
         except Exception as exc:
             message = str(exc)
             if "403" in message and name == "github":
@@ -517,9 +620,9 @@ def network_fetch(payload: dict) -> dict:
             if last_error and ("429" in last_error or "403" in last_error):
                 detail = "接口限流，请稍后再试"
             elif repos:
-                detail = "仓库里没有可读取的文本文件"
+                detail = "来源里没有可读取的文本"
             else:
-                detail = "没有搜到匹配的仓库"
+                detail = "没有搜到匹配的内容"
             statuses.append(_status(name, label, "empty", detail, 0, 0))
             continue
         added = 0
@@ -540,7 +643,7 @@ def network_fetch(payload: dict) -> dict:
                 break
         statuses.append(_status(
             name, label, "ok",
-            f"{used} 个仓库 · {len(files)} 个文件 · 新增 {added} 条", len(files), chars))
+            f"{used} 个页面 · {len(files)} 篇内容 · 新增 {added} 条", len(files), chars))
         if len(lines) >= limit or not budget.left:
             break
 
@@ -549,7 +652,7 @@ def network_fetch(payload: dict) -> dict:
         if budget.timed_out():
             detail = "浏览超时，已保留当前结果。 " + detail
         elif not budget.left:
-            detail = "已完成设定的仓库浏览数量。 " + detail
+            detail = "已完成设定的浏览数量。 " + detail
         raise ValueError("没有抓取到可用文本。 " + detail)
 
     saved = datasets.save_lines(lines, f"network_{task}_{topic_id}_{len(lines)}.jsonl")

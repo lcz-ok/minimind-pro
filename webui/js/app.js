@@ -1467,6 +1467,12 @@ function ensureParams() {
 function networkTrainingCard(netTopics) {
   const task = S.netTask === 'sft' ? 'sft' : 'pretrain';
   const counts = [1, 3, 5, 10, 20];
+  const online = S.boot.online || {};
+  const sources = online.network_sources || [
+    { id: 'github', label: 'GitHub' }, { id: 'gitcode', label: 'GitCode' },
+    { id: 'gitee', label: 'Gitee' }, { id: 'wikipedia', label: '维基百科' },
+    { id: 'juejin', label: '掘金' }, { id: 'cnblogs', label: '博客园' },
+  ];
   return `
     <div class="row mt-12">
       <div class="seg" role="group" aria-label="${bilingual('训练类型', 'Training type')}">
@@ -1479,14 +1485,12 @@ function networkTrainingCard(netTopics) {
       <input class="input" id="net-keyword" placeholder="${bilingual('自定义关键词（可选，例如 Rust 异步）', 'Custom keywords (optional)')}" style="flex:1;min-width:170px" value="${esc(S.netKeyword)}" />
     </div>
     <div class="row mt-12">
-      <label class="row text-sm" style="gap:6px">${bilingual('浏览数量', 'Repositories')}
-        <select class="select" id="net-count" style="width:118px" aria-label="${bilingual('浏览数量', 'Repositories')}">
-          ${counts.map((count) => `<option value="${count}" ${S.netCount === count ? 'selected' : ''}>${count} ${bilingual('个仓库', 'repos')}</option>`).join('')}
+      <label class="row text-sm" style="gap:6px">${bilingual('浏览数量', 'Sources')}
+        <select class="select" id="net-count" style="width:118px" aria-label="${bilingual('浏览数量', 'Sources')}">
+          ${counts.map((count) => `<option value="${count}" ${S.netCount === count ? 'selected' : ''}>${count} ${bilingual('个来源', 'pages')}</option>`).join('')}
         </select>
       </label>
-      <label class="row text-sm" style="gap:6px"><input type="checkbox" id="net-src-github" checked /> GitHub</label>
-      <label class="row text-sm" style="gap:6px"><input type="checkbox" id="net-src-gitcode" checked /> GitCode</label>
-      <label class="row text-sm" style="gap:6px"><input type="checkbox" id="net-src-gitee" checked /> Gitee</label>
+      ${sources.map((src) => `<label class="row text-sm" style="gap:6px"><input type="checkbox" id="net-src-${esc(src.id)}" checked /> ${esc(src.label)}</label>`).join('')}
       <button class="btn" data-act="net-fetch">${ICONS.spark}<span>${bilingual('抓取并生成训练集', 'Fetch and build dataset')}</span></button>
     </div>
     <p class="text-xs muted mt-8 mb-0">${bilingual(
@@ -2166,7 +2170,7 @@ function settingsUiCard() {
         <button class="btn btn-ghost btn-sm" data-act="replay-onboard">${ICONS.spark}<span>重新运行新手引导</span></button>
       </div>
       <div class="setting-row">
-        <div class="setting-text"><strong>界面风格</strong><small>炫酷：渐变光效、动态背景；简洁：纯色、安静、无动画</small></div>
+        <div class="setting-text"><strong>界面风格</strong><small>炫酷：赛博朋克霓虹背景；简洁：纯白普通界面</small></div>
         <div class="setting-body">
           <div class="seg">
             <button class="seg-item ${currentStyle() === 'fancy' ? 'active' : ''}" data-act="pick-style" data-style="fancy">炫酷</button>
@@ -2690,10 +2694,9 @@ const ACTIONS = {
     const countEl = $('#net-count');
     const keyword = keywordEl ? keywordEl.value.trim() : '';
     const count = [1, 3, 5, 10, 20].includes(Number(countEl && countEl.value)) ? Number(countEl.value) : 3;
-    const sources = ['github', 'gitcode', 'gitee'].filter((id) => {
-      const box = $(`#net-src-${id}`);
-      return !box || box.checked;
-    });
+    const sources = Array.from(document.querySelectorAll('input[id^="net-src-"]'))
+      .filter((box) => box.checked)
+      .map((box) => box.id.replace('net-src-', ''));
     if (!sources.length) { toast(bilingual('至少选择一个来源', 'Pick at least one source'), 'err'); return; }
     S.netKeyword = keyword;
     S.netCount = count;
@@ -3425,12 +3428,12 @@ function renderOnboarding() {
           <button class="onboard-opt ${style === 'fancy' ? 'active' : ''}" data-act="pick-style" data-style="fancy">
             <span class="opt-preview fancy"><i></i><i></i><i></i></span>
             <strong>炫酷</strong>
-            <small>渐变光效、动态背景</small>
+            <small>赛博朋克霓虹背景</small>
           </button>
           <button class="onboard-opt ${style === 'simple' ? 'active' : ''}" data-act="pick-style" data-style="simple">
             <span class="opt-preview simple"><i></i><i></i><i></i></span>
             <strong>简洁</strong>
-            <small>纯色、安静、无动画</small>
+            <small>纯白普通界面</small>
           </button>
         </div>
       </div>
@@ -3451,7 +3454,7 @@ function renderOnboarding() {
         <h3>隐私与权限</h3>
         <ul class="privacy-list">
           <li><strong>本机存储</strong><span>数据集、权重和日志保存在本机应用目录，不会上传到我们的服务器。</span></li>
-          <li><strong>联网请求</strong><span>仅在你使用在线数据集、网络训练或检测更新时访问 GitHub / GitCode / Gitee / 魔塔社区。</span></li>
+          <li><strong>联网请求</strong><span>仅在你使用在线数据集、网络训练或检测更新时访问 GitHub / GitCode / Gitee / 魔塔社区 / 维基百科 / 掘金 / 博客园。</span></li>
           <li><strong>局域网</strong><span>仅在你主动开启「手机连接」时共享，随时可以关闭。</span></li>
           <li><strong>存储权限</strong><span>Android 端用于保存数据集与训练产物。</span></li>
         </ul>
